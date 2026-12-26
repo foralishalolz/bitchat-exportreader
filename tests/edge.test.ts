@@ -1,5 +1,11 @@
 import { it, expect, vi, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
 afterEach(() => vi.unstubAllGlobals());
+it("preserves platform verification on assistant deployments", () => {
+  const config = readFileSync("supabase/config.toml", "utf8");
+  const section = config.split("[functions.case-assistant]")[1]?.split(/^\[/m)[0];
+  expect(section).toMatch(/^verify_jwt\s*=\s*true\s*$/m);
+});
 it("authenticates the worker, runs one unit, records the exact provider request and returns no credentials", async () => {
   let handler: any;
   const work: Promise<unknown>[] = [];
@@ -15,7 +21,10 @@ it("authenticates the worker, runs one unit, records the exact provider request 
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: any) => {
-      if (url === endpoint + "/auth/v1/user") return Response.json({ id: "authenticated" });
+      if (url === endpoint + "/auth/v1/user") {
+        if (init.headers.Authorization !== "Bearer test") return Response.json({}, { status: 401 });
+        return Response.json({ id: "authenticated" });
+      }
       if (url === endpoint + "/rest/v1/rpc/case_dispatch") {
         const p = JSON.parse(init.body);
         submissions.push(p);
@@ -44,6 +53,15 @@ it("authenticates the worker, runs one unit, records the exact provider request 
   const { validate } = await import("../supabase/functions/case-assistant/index");
   expect(() => validate({ answer: "hello", citations: ["M7"] }, input)).toThrow(/citation/);
   expect((await handler(new Request(endpoint, { method: "POST" }))).status).toBe(401);
+  const expired = await handler(
+    new Request(endpoint, {
+      method: "POST",
+      headers: { authorization: "Bearer expired" },
+      body: JSON.stringify({ op: "run", cid: "case", id: "job" }),
+    }),
+  );
+  expect(expired.status).toBe(401);
+  expect(submissions).toHaveLength(0);
   const call = await handler(
     new Request(endpoint, {
       method: "POST",

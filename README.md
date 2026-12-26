@@ -10,7 +10,7 @@ Run only the missing migrations in order, each in one SQL Editor transaction. Th
 2. [Evidence and reviews](supabase/migrations/20261226152320_evidence_review.sql)
 3. [Assistant and queue](supabase/migrations/20261226152322_case_assistant.sql)
 
-Run [the workflow proof](tests/hosted-workflow.sql). Both identities and all temporary evidence roll back. Check that Vault is enabled before using the model settings. Deploy [case-assistant](supabase/functions/case-assistant/index.ts) under that exact name as an Edge Function. With a linked Supabase CLI, run `supabase functions deploy case-assistant` from the project root. The function verifies the user's bearer token against Supabase Auth on every request. The project URL, anon key and server key are read only from the Edge runtime's built-in environment. No private value belongs in Vercel. Deploy the Vite app after the migrations.
+Run [the workflow proof](tests/hosted-workflow.sql). Both identities and all temporary evidence roll back. Check that Vault is enabled before using the model settings. Deploy [case-assistant](supabase/functions/case-assistant/index.ts) under that exact name as an Edge Function. With a linked Supabase CLI, run `supabase functions deploy case-assistant` from the project root. Keep [gateway verification](https://supabase.com/docs/guides/functions/auth-headers) enabled. The function independently checks the signed-in user with Supabase Auth before dispatching any work. The project URL, anon key and server key are read only from the Edge runtime's built-in environment. No private value belongs in Vercel. Deploy the Vite app after the migrations.
 
 ## Connect a new Supabase project
 
