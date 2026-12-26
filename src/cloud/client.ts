@@ -70,7 +70,7 @@ export function forget() {
 export function errorText(e: unknown) {
   const msg = e instanceof Error ? e.message : String(e);
   if (/case_workspace|PGRST202/.test(msg))
-    return "The case database is missing. Run the Phase 1 migration in Supabase SQL Editor.";
+    return "The case database is missing. Run the case database migrations in Supabase SQL Editor.";
   if (/not authorized|sending confirmation email|sending recovery email/i.test(msg))
     return "Supabase could not deliver the email. Check the project's SMTP settings or ask the project owner to create your account.";
   if (/failed to fetch|networkerror/i.test(msg))

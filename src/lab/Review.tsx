@@ -38,12 +38,14 @@ export function Inspector({
   write,
   open,
   onSave,
+  proposal,
 }: {
   id: string;
   reference: string;
   write: boolean;
   open: (r: string) => void;
   onSave?: () => void;
+  proposal?: Obj;
 }) {
   const [info, load] = useState<Obj>(),
     [form, set] = useState<Obj>({}),
@@ -64,6 +66,12 @@ export function Inspector({
       .then((r) => {
         if (current) {
           display(r);
+          if (proposal?.ref === reference)
+            set((f) => ({
+              ...f,
+              label: proposal.label || f.label,
+              note: [f.note, proposal.note].filter(Boolean).join("\n").slice(0, 6000),
+            }));
           if (innerWidth < 910) panel.current?.scrollIntoView({ block: "start" });
         }
       })
@@ -156,6 +164,9 @@ export function Inspector({
             ))}
           </div>
           <h2>Investigator review</h2>
+          {proposal && !saved && (
+            <p className="success">Model draft. Verify the label and note before saving.</p>
+          )}
           <fieldset disabled={!write || busy} className="stack" onChange={() => confirm(false)}>
             <label>
               Verification
@@ -453,7 +464,14 @@ export function Review({ id, write }: { id: string; write: boolean }) {
             <>
               <div className="row between">
                 <small>
-                  {number(info.count)} {mode === "folders" ? "sources" : "matches"}
+                  {number(info.count)}{" "}
+                  {mode === "folders"
+                    ? info.count === 1
+                      ? "source"
+                      : "sources"
+                    : info.count === 1
+                      ? "match"
+                      : "matches"}
                   {info.count > page
                     ? " · " + (filter.offset + 1) + " to " + (filter.offset + info.rows.length)
                     : ""}

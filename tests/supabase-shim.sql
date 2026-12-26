@@ -3,7 +3,7 @@ create role anon nologin;
 create role authenticated nologin;
 
 create schema if not exists auth;
-create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz);
+create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, aud text, role text);
 create or replace function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
 $$;
@@ -27,3 +27,15 @@ language sql immutable as $$
 $$;
 grant usage on schema storage, auth to anon, authenticated;
 grant select, insert, update, delete on storage.objects, storage.buckets to authenticated;
+
+-- Isolated emulation of Vault's SQL interface. No credential is used in tests.
+create role service_role nologin;
+create schema vault;
+create table vault.test_store(id uuid default gen_random_uuid() primary key,decrypted_secret text not null);
+create view vault.decrypted_secrets as select * from vault.test_store;
+create function vault.create_secret(value text) returns uuid language sql as $$
+ insert into vault.test_store(decrypted_secret) values(value) returning id
+$$;
+create function vault.update_secret(secret_id uuid,value text) returns void language sql as $$
+ update vault.test_store set decrypted_secret=value where id=secret_id
+$$;

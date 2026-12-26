@@ -1,0 +1,4 @@
+project_id = "casefile-investigator"
+[functions.case-assistant]
+# The function validates every non-preflight request using the project's Auth /user endpoint.
+verify_jwt = false

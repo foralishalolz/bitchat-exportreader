@@ -1,10 +1,20 @@
 # Casefile · Investigator
 
-Phase 1 builds on the supplied React/Vite archive, including its Supabase schema, case types, authentication and role model. This release includes email sign-in, password recovery, case management, invitations, roles, activity history and undo. The old offline workspace and later phase interfaces are excluded from this release. No chat data, API keys or local caches are included.
+A blank case workspace for authorized investigators. It accepts Telegram exports, WhatsApp chat text, FIRs and document text. Investigators can search original records, verify context, label sources, append corrections, compare matching sender IDs and request cited analysis. No bundled cases, export archives, passwords or keys.
+
+## Upgrade from Phase 1
+
+Run only the missing migrations in order, each in one SQL Editor transaction. The base migration must already be installed. Use the same Supabase project as the production frontend.
+
+1. [Resumable imports](supabase/migrations/20261226152317_case_ingest.sql)
+2. [Evidence and reviews](supabase/migrations/20261226152320_evidence_review.sql)
+3. [Assistant and queue](supabase/migrations/20261226152322_case_assistant.sql)
+
+Run [the workflow proof](tests/hosted-workflow.sql). Both identities and all temporary evidence roll back. Check that Vault is enabled before using the model settings. Deploy [case-assistant](supabase/functions/case-assistant/index.ts) under that exact name as an Edge Function. With a linked Supabase CLI, run `supabase functions deploy case-assistant` from the project root. The function verifies the user's bearer token against Supabase Auth on every request. The project URL, anon key and server key are read only from the Edge runtime's built-in environment. No private value belongs in Vercel. Deploy the Vite app after the migrations.
 
 ## Connect a new Supabase project
 
-1. In an empty Supabase project, open SQL Editor and run the entire file `supabase/migrations/20261226102009_casefile.sql` once. The unconfigured app also offers **Copy SQL** and **Download SQL**. Do not run this initial schema over the older archive's database.
+1. In an empty Supabase project, open SQL Editor and run the entire file `supabase/migrations/20261226102009_casefile.sql` once, then apply the three upgrade migrations in order. The unconfigured app also offers **Copy SQL** and **Download SQL**. Do not run this initial schema over the older archive's database.
 2. Under **Authentication → Providers**, enable Email with Confirm email. Under **Authentication → URL Configuration**, set Site URL to the production origin. Allow its root URL for confirmation and password recovery. For local development add `http://localhost:5173/` to redirect URLs.
 3. Copy the **Project URL** from Connect. Copy the **anon public** key under **Settings → API Keys → Legacy**, or use the publishable key. Never use any secret key in the web app.
 4. In Vercel Project Settings → Environment Variables, set `VITE_SUPABASE_URL` to the URL and `VITE_SUPABASE_ANON_KEY` to the public key. Redeploy for these build-time settings to take effect. For local use, copy .env.example to .env.local. With both variables absent, each device can connect from the setup screen. Browser project settings stay local and cannot change Vercel or other devices.
@@ -13,9 +23,20 @@ Phase 1 builds on the supplied React/Vite archive, including its Supabase schema
 
 ## Access model
 
-Admins can edit, close, archive, trash, restore and manage membership. Investigators and viewers can open cases and read activity. Evidence contribution starts with Phase 2. Removing a member revokes future requests. Already rendered content can stay visible until the client refreshes. Each user can create a new, isolated case and becomes its first admin.
+Admins can edit, close, archive, trash, restore and manage membership. Investigators and viewers can open cases and read activity. Investigators and admins can import, review and queue work on open cases. Removing a member revokes future requests. Already rendered content can stay visible until the client refreshes. Each user can create a new, isolated case and becomes its first admin.
 
-The schema protects all 30 application tables with RLS. The authenticated role can select membership-scoped case identifiers. Detail reads and mutations go through a single invoker function backed by a private, strictly authorized transaction. Opening the case list generates a view entry for each visible case. Only the database records the actor. The private bucket has no client policies. No upload or embedding path is enabled. Full-text, trigram, provenance, queue, citation and cost fields are reserved for later releases.
+The schema protects all 31 application tables with RLS. The authenticated role can select membership-scoped case identifiers. Detail reads and mutations go through invoker functions backed by private transactions with membership checks. Opening the case list generates a view entry for each visible case. Only the database records the actor. The private bucket has no client policies. Raw archive uploads, media transfers and embedding generation are disabled.
+
+## Use
+
+1. Create or open a case and select **Imports**. Select one source at a time. Use the same account label each time for a source without an ID. For a WhatsApp file named `_chat.txt`, supply a stable chat name. Dates use IST for WhatsApp and UTC for Telegram without an explicit offset. Choose day or month first for ambiguous WhatsApp dates.
+2. Use **Document** for text FIRs, logs, CSV and non-chat JSON. Text blocks preserve original Unicode content including line breaks. CSV and arbitrary JSON are stored as text. PDF, OCR, image, recording and video analysis are outside this release.
+3. Review the source hash and counts before importing. The browser worker reads ZIP, JSON or TXT files and writes batches of up to 2,000 records. File limit is 50 MB. ZIP text expansion limit is 150 MB. Individual normalized records over 1.4 MB are rejected. Keep the original export separately. The database stores normalized records and a hash, so this is not a forensic binary archive. Media bytes stay local.
+4. A tab-scoped encrypted recovery file can resume after refresh. After closing the tab or losing local storage, choose Resume and reselect the identical source. A cancelled import preserves committed batches. Exact files reuse their job. Overlapping exports skip matching message hashes but keep changed versions.
+5. **Evidence** searches sources with full-text search and optional substring matching. A result opens up to five neighboring records on either side. The original index is zero based. The inspector saves a new review version on every correction. Pins, category filters, source trash and undo are case scoped. Shared sender IDs show associations for investigation. They are not identity verification.
+6. **Assistant → Model** stores a personal OpenAI key in Supabase Vault. The screen returns only the last four characters. Choose between two GPT-4.1 variants. A question uses the latest 16 records, 16 pins, up to 16 matching records or a single reference with neighbors. Use the scope selector. Each excerpt is capped at 1,600 characters. A follow-up also includes the selected question and up to 3,000 answer characters. AI requests consume the selected provider account's quota. The answer audit stores the exact provider body without auth headers, estimated price, usage and validated citation IDs. Check pricing constants before rollout.
+7. The browser dispatches queued units while the case is open after visiting Assistant. An accepted unit runs in the Edge background. Reopen Assistant to continue pending work. Pause or cancel queued requests. Running provider calls cannot be withdrawn. A worker timeout is marked for manual retry to avoid accidental duplicate charges. Identical input hashes reuse completed results. Corrections become part of future context. The model does not retrain or modify application code.
+8. Use **Save to shared board** to publish an answer inside the case as a brief or hypothesis. Other case members can open its sources. A model correction goes to a separate review draft, which requires an investigator to save it.
 
 ## Run and verify
 
@@ -24,10 +45,15 @@ Use Node 22.12+ or Node 24.
 ```sh
 npm ci
 npm test
+SCALE=1 npm test
 npm run build
 npm run dev
 ```
 
-The Vitest suite uses PostgreSQL via PGlite with Auth and Storage shims and runs the migration unchanged. Run `tests/hosted-proof.sql` in SQL Editor after migration to exercise two transaction-scoped Auth identities under the authenticated role. It asserts one visible owner case and zero non-member cases, memberships and audit records, and rejects a known-ID detail request. The test rolls back both identities and all rows. It does not exercise email delivery.
+The Vitest suite uses PostgreSQL via PGlite with Auth, Vault and Storage shims and runs the migration unchanged. Run `tests/hosted-proof.sql` in SQL Editor after migration to exercise two transaction-scoped Auth identities under the authenticated role. It asserts one visible owner case and zero non-member cases, memberships and audit records, and rejects a known-ID detail request. The test rolls back both identities and all rows. It does not exercise email delivery.
 
-This release does not process archives or send anything to AI providers. There are no import or scale acceptance results yet.
+The scale test generates 980 and 229 chats with 143,490 and 19,418 messages and replays every row under different source hashes. Only the local tests create those records. The Edge test substitutes a provider and checks token accounting, request preservation and rejection of unsupported references.
+
+## Deployment boundary
+
+Verify real exports, host isolation, recovery, provider billing and authentication before operational use. Phase 5 capacity meters, full case backup and restore validation remain outstanding. This is not an accredited system for law enforcement. No external intelligence feeds, government systems or internet search agents are connected.

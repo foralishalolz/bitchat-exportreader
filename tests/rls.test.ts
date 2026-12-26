@@ -272,3 +272,69 @@ it("finds original messages, jumps to chronology, appends reviews and undoes tri
   expect((await r("folders")).rows.length).toBeGreaterThan(1);
   await r("links");
 }, 30000);
+it("authorizes only the edge role, checkpoints a single unit, validates citations and reuses the answer", async () => {
+  const ask = (op: string, p: any = {}, u = admin) => lab(u, op, p, "assist");
+  const backend = async (op: string, p: any = {}) => {
+    await db.exec("set role service_role");
+    try {
+      return (
+        await db.query<any>("select public.case_dispatch($1,$2,$3,$4) as result", [
+          admin,
+          id,
+          op,
+          JSON.stringify(p),
+        ])
+      ).rows[0].result;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  await expect(as(admin, "select public.case_dispatch($1,$2,'claim','{}')", [admin, id])).rejects.toThrow();
+  await expect(ask("feed", {}, outsider)).rejects.toThrow();
+  await expect(ask("enqueue", { question: "Summarize" }, viewer)).rejects.toThrow();
+  const key = "test-only-placeholder-1234";
+  expect(await backend("key", { model: "gpt-4.1-mini", key })).toEqual({ last4: "1234" });
+  const prompt = { question: "Check statement", q: "uniqueledger" };
+  const queued = await ask("enqueue", prompt);
+  await ask("pause", { id: queued.id });
+  expect((await ask("feed")).next).toBeNull();
+  await ask("resume", { id: queued.id });
+  const claim = await backend("claim", { id: queued.id });
+  expect(claim.key).toBe(key);
+  expect(claim.input.evidence).toHaveLength(1);
+  expect(await backend("claim", { id: queued.id })).toEqual({});
+  const ref = claim.input.evidence[0].ref;
+  const output = { answer: "Review needed", citations: [ref] };
+  const result = {
+    id: queued.id,
+    output,
+    tokens_in: 50,
+    tokens_out: 20,
+    cost: 0.0002,
+    payload: { test: true },
+  };
+  await expect(
+    backend("finish", { ...result, output: { ...output, citations: ["M99999999"] } }),
+  ).rejects.toThrow(/citation/);
+  const audit = await backend("finish", result);
+  expect((await ask("audit", { id: audit.id })).cited_pks.map(String)).toEqual([ref.slice(1)]);
+  expect((await ask("enqueue", prompt)).repeat).toBe(true);
+  const feed = await ask("feed");
+  expect(feed.pending).toBe(0);
+  expect(JSON.stringify(feed)).not.toContain(key);
+  expect(feed.jobs[0].result).toEqual(output);
+  const j = await ask("enqueue", { ...prompt, question: "Other question", parent: queued.id });
+  await ask("cancel", { id: j.id });
+  expect((await ask("feed")).pending).toBe(0);
+  await ask("publish", { id: audit.id, as: "hypothesis" });
+  await ask("publish", { id: audit.id, as: "brief" });
+  expect(await ask("board", {}, viewer)).toHaveLength(2);
+  await expect(ask("board", {}, outsider)).rejects.toThrow();
+  await ask("decide", { id: audit.id, status: "inconclusive", previous: "open" });
+  await expect(ask("decide", { id: audit.id, status: "supported", previous: "open" })).rejects.toThrow();
+  await backend("disconnect");
+  expect((await ask("feed")).last4).toBeNull();
+});
+it("passes the portable rollback proof for hosted projects", async () => {
+  await db.exec(readFileSync("tests/hosted-workflow.sql", "utf8"));
+});

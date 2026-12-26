@@ -172,7 +172,11 @@ export function Imports({
       if (["done", "cancelled"].includes(j.status)) await clear(scope);
       say(
         j.status === "done"
-          ? "Saved " + number(j.added) + " new records. " + number(j.done - j.added) + " duplicates skipped."
+          ? "Saved " +
+              number(j.added) +
+              (j.added === 1 ? " new record. " : " new records. ") +
+              number(j.done - j.added) +
+              " duplicates skipped."
           : "Import " + j.status + ". Saved records are preserved.",
       );
     } catch (e) {

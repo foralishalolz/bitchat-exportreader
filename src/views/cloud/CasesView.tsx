@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   LoaderCircle,
   LogOut,
+  Sparkles,
   FolderInput,
   Menu,
   Pencil,
@@ -46,6 +47,7 @@ import {
   type Values,
 } from "../../cloud/cases";
 import { errorText, need } from "../../cloud/client";
+import { Assistant } from "../../lab/Assistant";
 import { Review } from "../../lab/Review";
 import { Imports } from "../../lab/Imports";
 import { Brand } from "../../ui/Brand";
@@ -68,10 +70,10 @@ const code = (id: string) => "CF-" + id.slice(0, 8).toUpperCase();
 const caps = (s: string) => s[0].toUpperCase() + s.slice(1);
 const groups = ["All cases", "Open", "Closed", "Archived", "Trash"] as const;
 type Group = (typeof groups)[number];
-const tabs = ["Overview", "Imports", "Evidence", "Members", "Activity"] as const;
+const tabs = ["Overview", "Imports", "Evidence", "Assistant", "Members", "Activity"] as const;
 type Tab = (typeof tabs)[number];
 const icons = [LayoutGrid, FolderOpen, CircleCheck, Archive, Trash2];
-const subicons = [LayoutGrid, FolderInput, Search, Users, History];
+const subicons = [LayoutGrid, FolderInput, Search, Sparkles, Users, History];
 const actions: Record<string, string> = {
   folders: "Viewed sources",
   find: "Searched evidence",
@@ -79,6 +81,20 @@ const actions: Record<string, string> = {
   links: "Viewed connections",
   annotate: "Saved review",
   organize: "Organized source",
+  assistant_feed: "Viewed assistant history",
+  assistant_board: "Viewed case board",
+  assistant_decide: "Updated hypothesis",
+  assistant_publish: "Shared an analysis",
+  assistant_enqueue: "Queued a question",
+  assistant_pause: "Paused a question",
+  assistant_cancel: "Cancelled a question",
+  assistant_resume: "Resumed a question",
+  assistant_audit: "Viewed AI request",
+  model_key: "Changed model settings",
+  model_disconnect: "Disconnected model",
+  model_claim: "Started AI analysis",
+  model_finish: "Saved AI answer",
+  model_fail: "AI processing failed",
   imports: "Viewed imports",
   import_begin: "Checked import",
   import_chats: "Registered chats",
@@ -168,10 +184,12 @@ export function CasesView({ user }: { user: User }) {
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [group, setGroup] = useState<Group>("All cases");
   const navigationKey = "casefile.open." + user.id;
-  const [id, setId] = useState(() => sessionStorage.getItem(navigationKey) || "");
-  const [tab, setTab] = useState<Tab>(id ? "Imports" : "Overview");
+  const [id, setId] = useState(() => sessionStorage.getItem(navigationKey)?.split("/")[0] || "");
+  const [tab, setTab] = useState<Tab>(
+    id ? (sessionStorage.getItem(navigationKey)?.endsWith("/Assistant") ? "Assistant" : "Imports") : "Overview",
+  );
   useEffect(() => {
-    if (tab === "Imports" && id) sessionStorage.setItem(navigationKey, id);
+    if ((tab === "Imports" || tab === "Assistant") && id) sessionStorage.setItem(navigationKey, id + "/" + tab);
     else sessionStorage.removeItem(navigationKey);
   }, [id, tab, navigationKey]);
   const [data, setData] = useState<Details | null>(null);
@@ -698,7 +716,15 @@ export function CasesView({ user }: { user: User }) {
                   active={tab === "Imports"}
                 />
               </div>
-              {tab === "Evidence" ? (
+              <div hidden={tab !== "Assistant"}>
+                <Assistant
+                  key={id}
+                  id={id}
+                  write={c.role !== "viewer" && c.status === "open"}
+                  active={tab === "Assistant"}
+                />
+              </div>
+              {tab === "Assistant" ? null : tab === "Evidence" ? (
                 <Review key={id} id={id} write={c.role !== "viewer" && c.status === "open"} />
               ) : tab === "Imports" ? null : tab === "Overview" ? (
                 <div className="columns">
