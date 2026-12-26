@@ -1,7 +1,7 @@
 -- Supabase SQL Editor only. Rolls the test back without email or provider calls.
 do $proof$
 declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); cid uuid; actor uuid;
- job jsonb; rows_json jsonb; res jsonb; expected jsonb; visible int; denied boolean:=false;
+ mixed jsonb; metrics jsonb; job jsonb; rows_json jsonb; res jsonb; expected jsonb; visible int; denied boolean:=false;
 begin
  begin
   insert into auth.users(id,email,email_confirmed_at,aud,role) values
@@ -18,6 +18,10 @@ begin
   job:=public.case_ingest(cid,'batch',jsonb_build_object('job',job->'id','offset',0,'rows',rows_json));
   res:=public.case_review(cid,'find','{"q":"ledger"}');
   expected:=public.case_review(cid,'item',jsonb_build_object('ref',res#>>'{rows,0,ref}'));
+  mixed:=public.case_reader(cid,'thread',jsonb_build_object('position','around','ref',res#>>'{rows,0,ref}'));
+  metrics:=public.case_reader(cid,'analysis',jsonb_build_object('ref',res#>>'{rows,0,ref}'));
+  if mixed#>>'{rows,0,mid}' is distinct from '7' or mixed#>>'{rows,1,mid}' is distinct from '8' or metrics->>'total' is distinct from '2'
+    then raise exception 'Timeline or metrics failed';end if;
   perform public.case_assist(cid,'feed');
   if job->>'added'<>'2' or res->>'count'<>'1' or expected#>>'{context,0,mid}'<>'7' or expected#>>'{item,mid}'<>'8'
     then raise exception 'Source test failed';end if;
@@ -25,6 +29,9 @@ begin
   perform set_config('request.jwt.claims',jsonb_build_object('sub',b,'role','authenticated')::text,true);
   select count(*) into visible from public.messages where case_id=cid;
   begin perform public.case_review(cid,'find','{}');exception when insufficient_privilege then denied:=true;end;
+  if not denied then raise exception 'Evidence permission failed';end if;
+  denied:=false;
+  begin perform public.case_reader(cid,'thread',jsonb_build_object('position','around','ref',res#>>'{rows,0,ref}'));exception when insufficient_privilege then denied:=true;end;
   if visible<>0 or not denied or has_function_privilege('authenticated','public.case_dispatch(uuid,uuid,text,jsonb)','execute')
     then raise exception 'Isolation failed';end if;
   raise sqlstate 'P9901' using message='rollback proof';
@@ -32,6 +39,6 @@ begin
  if exists(select 1 from public.cases where id=cid) or exists(select 1 from auth.users where id in(a,b))
   then raise exception 'Cleanup failed';end if;
  perform set_config('casefile.workflow',jsonb_build_object('added',job->'added','matches',res->'count','jump',expected#>'{item,mid}',
-  'prior',expected#>'{context,0,mid}','outsider_rows',visible,'denied',denied,'rolled_back',true)::text,true);
+  'prior',expected#>'{context,0,mid}','outsider_rows',visible,'thread_denied',denied,'thread_messages',metrics->'total','rolled_back',true)::text,true);
 end $proof$;
 select current_setting('casefile.workflow')::jsonb;

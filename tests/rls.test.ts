@@ -332,9 +332,136 @@ it("authorizes only the edge role, checkpoints a single unit, validates citation
   await expect(ask("board", {}, outsider)).rejects.toThrow();
   await ask("decide", { id: audit.id, status: "inconclusive", previous: "open" });
   await expect(ask("decide", { id: audit.id, status: "supported", previous: "open" })).rejects.toThrow();
+  await expect(ask("enqueue", { question: "Review", refs: [ref, ref] })).rejects.toThrow(/distinct/);
+  await expect(ask("enqueue", { question: "Review", refs: [ref, "M999999999"] })).rejects.toThrow(
+    /unavailable/,
+  );
+  const explicit = await ask("enqueue", { question: "Review", refs: [ref], parent: queued.id });
+  expect((await backend("claim", { id: explicit.id })).input.evidence.map((e: any) => e.ref)).toEqual([ref]);
   await backend("disconnect");
   expect((await ask("feed")).last4).toBeNull();
 });
 it("passes the portable rollback proof for hosted projects", async () => {
   await db.exec(readFileSync("tests/hosted-workflow.sql", "utf8"));
+});
+
+it("reads multipart Instagram JSON, preserves versions, scopes review and scrolls mixed chats both ways", async () => {
+  const pack = (first: number, length: number) =>
+    strToU8(
+      JSON.stringify({
+        title: "Thread",
+        thread_path: "inbox/thread_1",
+        participants: [{ name: "A" }, { name: "B" }],
+        messages: Array.from({ length }, (_, i) => ({
+          sender_name: i % 2 ? "A" : "B",
+          timestamp_ms: 1700000000000 - Math.floor((first + i) / 6) * 1000,
+          content: "event " + (first + i),
+        })),
+      }),
+    );
+  const files = {
+    "messages/inbox/thread_1/message_2.json": pack(60, 61),
+    "messages/inbox/thread_1/message_1.json": pack(0, 60),
+    "messages/inbox/thread_1/photos/1.png": new Uint8Array(20),
+  };
+  const f = new File([zipSync(files)], "instagram.zip");
+  const parsed = await parse(f, { ...defaults, account: "alpha" });
+  expect(parsed.meta).toMatchObject({ kind: "instagram_export", chats: 1, total: 121 });
+  expect(parsed.batch[60]).toMatchObject({ idx: 60, part_index: 0, body: "event 60" });
+  const j = await lab(admin, "begin", parsed.meta);
+  await lab(admin, "chats", { job: j.id, rows: parsed.chats, offset: 0 });
+  const send = { job: j.id, rows: parsed.batch, offset: 0 };
+  expect((await lab(admin, "batch", send)).added).toBe(121);
+  expect((await lab(admin, "batch", send)).added).toBe(121);
+  const read = (op: string, p: any = {}, u = viewer) => lab(u, op, p, "reader");
+  const cat = await read("catalog", { platform: "ig" });
+  expect(cat.rows[0]).toMatchObject({ qty: 121, name: "Thread", account: "ig:alpha" });
+  const folders = [cat.rows[0].id, (await read("catalog", { q: "Two" })).rows[0].id];
+  const walk = async (next: boolean) => {
+    let rows: any[] = [],
+      page = await read("thread", { folders, position: next ? "first" : "last" });
+    for (let n = 0; n < 6; n++) {
+      rows = next ? [...rows, ...page.rows] : [...page.rows, ...rows];
+      if (!(next ? page.newer : page.older)) break;
+      page = await read("thread", {
+        folders,
+        position: next ? "after" : "before",
+        ref: next ? rows.at(-1).ref : rows[0].ref,
+      });
+    }
+    return rows;
+  };
+  const rows = await walk(true);
+  expect(rows).toHaveLength(124);
+  expect(new Set(rows.map((m) => m.ref)).size).toBe(124);
+  expect((await walk(false)).map((m) => m.ref)).toEqual(rows.map((m) => m.ref));
+  expect(rows.every((m, i) => !i || Date.parse(m.ts) >= Date.parse(rows[i - 1].ts))).toBe(true);
+  const ref = rows[65].ref;
+  const alias = { ref, alias: "Verified by source" };
+  await expect(read("alias", alias)).rejects.toThrow();
+  await expect(read("alias", alias, outsider)).rejects.toThrow();
+  await read("alias", alias, investigator);
+  await expect(read("alias", { ...alias, alias: "Race" }, admin)).rejects.toThrow(/changed/);
+  expect((await read("thread", { position: "around", folders, ref })).rows[18].alias).toBe(alias.alias);
+  const original = await lab(admin, "item", { ref }, "review");
+  expect(original.origin.part).toContain("message_");
+  expect(original.item.display).not.toBe(alias.alias);
+  await read("alias", { ref, alias: "", previous: alias.alias }, admin);
+  expect((await read("thread", { position: "around", folders, ref })).rows[18].ref).toBe(ref);
+  expect((await read("thread", { position: "around", ref })).total).toBe(121);
+  expect((await read("thread", { folders, position: "day", day: "2023-11-15" })).rows[0].account).toBe(
+    "ig:alpha",
+  );
+  expect((await read("thread", { folders, q: "event 56", partial: true })).count).toBe(1);
+  expect((await read("thread", { folders, kind: "versions" })).count).toBe(2);
+  expect((await read("thread", { folders, kind: "disputed" })).count).toBe(1);
+  expect(await read("analysis", { folders })).toMatchObject({ total: 124, versions: 2, peopleCount: 3 });
+  expect((await read("desk", { kind: "open" })).count).toBe(1);
+  await lab(investigator, "annotate", { ref, note: "Check source", verdict: "needs context" }, "review");
+  const pending = await read("desk", { kind: "needs context" });
+  expect(pending.rows[0].ref).toBe(ref);
+  const v = await lab(investigator, "item", { ref }, "review");
+  await lab(
+    investigator,
+    "annotate",
+    { ref, previous: v.history[0].id, note: "Checked source", verdict: "verified" },
+    "review",
+  );
+  expect((await read("desk", { kind: "verified" })).verified).toBe(1);
+  expect((await read("desk", { kind: "needs context" })).count).toBe(0);
+  for (const op of ["catalog", "thread", "analysis", "desk"])
+    await expect(read(op, { folders }, outsider)).rejects.toThrow(/unavailable/);
+  await expect(read("thread", { folders: [folders[1]], ref, position: "around" })).rejects.toThrow(
+    /unavailable/,
+  );
+  await expect(read("thread", { folders: [...folders, folders[0]] })).rejects.toThrow(/unavailable/);
+}, 30000);
+
+it("decodes Instagram names and attachment metadata without losing raw strings", async () => {
+  const f = new File(
+    [
+      JSON.stringify({
+        thread_path: "inbox/a",
+        title: "One",
+        messages: [
+          {
+            timestamp_ms: 1700000000000,
+            sender_name: "ZoÃ«",
+            content: "cafÃ©",
+            photos: [{ uri: "a/1.png" }, { uri: "a/2.png" }],
+          },
+        ],
+      }),
+    ],
+    "message_1.json",
+  );
+  const r = await parse(f, { ...defaults, account: "device" });
+  expect(r.batch[0]).toMatchObject({
+    display: "Zoë",
+    body: "café",
+    original_name: "ZoÃ«",
+    original_text: "cafÃ©",
+    filename: "1.png, 2.png",
+  });
+  await expect(parse(f, defaults)).rejects.toThrow(/account/);
 });

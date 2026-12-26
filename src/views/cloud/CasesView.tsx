@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
+  MessagesSquare,
   Archive,
   ArchiveRestore,
   ArrowLeft,
@@ -47,6 +48,7 @@ import {
   type Values,
 } from "../../cloud/cases";
 import { errorText, need } from "../../cloud/client";
+import { Chats } from "../../lab/Chats";
 import { Assistant } from "../../lab/Assistant";
 import { Review } from "../../lab/Review";
 import { Imports } from "../../lab/Imports";
@@ -70,11 +72,16 @@ const code = (id: string) => "CF-" + id.slice(0, 8).toUpperCase();
 const caps = (s: string) => s[0].toUpperCase() + s.slice(1);
 const groups = ["All cases", "Open", "Closed", "Archived", "Trash"] as const;
 type Group = (typeof groups)[number];
-const tabs = ["Overview", "Imports", "Evidence", "Assistant", "Members", "Activity"] as const;
+const tabs = ["Overview", "Chats", "Imports", "Evidence", "Assistant", "Members", "Activity"] as const;
 type Tab = (typeof tabs)[number];
 const icons = [LayoutGrid, FolderOpen, CircleCheck, Archive, Trash2];
-const subicons = [LayoutGrid, FolderInput, Search, Sparkles, Users, History];
+const subicons = [LayoutGrid, MessagesSquare, FolderInput, Search, Sparkles, Users, History];
 const actions: Record<string, string> = {
+  reader_alias: "Updated sender label",
+  reader_thread: "Read messages",
+  reader_analysis: "Reviewed chat patterns",
+  reader_catalog: "Viewed chat list",
+  reader_desk: "Reviewed outstanding questions",
   folders: "Viewed sources",
   find: "Searched evidence",
   item: "Viewed source record",
@@ -186,12 +193,29 @@ export function CasesView({ user }: { user: User }) {
   const navigationKey = "casefile.open." + user.id;
   const [id, setId] = useState(() => sessionStorage.getItem(navigationKey)?.split("/")[0] || "");
   const [tab, setTab] = useState<Tab>(
-    id ? (sessionStorage.getItem(navigationKey)?.endsWith("/Assistant") ? "Assistant" : "Imports") : "Overview",
+    id
+      ? sessionStorage.getItem(navigationKey)?.endsWith("/Assistant")
+        ? "Assistant"
+        : sessionStorage.getItem(navigationKey)?.endsWith("/Chats")
+          ? "Chats"
+          : "Imports"
+      : "Overview",
   );
   useEffect(() => {
-    if ((tab === "Imports" || tab === "Assistant") && id) sessionStorage.setItem(navigationKey, id + "/" + tab);
+    if ((tab === "Imports" || tab === "Assistant" || tab === "Chats") && id)
+      sessionStorage.setItem(navigationKey, id + "/" + tab);
     else sessionStorage.removeItem(navigationKey);
   }, [id, tab, navigationKey]);
+  const [jump, setJump] = useState<{ caseId: string; ref: string }>();
+  const [handoff, hand] = useState<{ caseId: string; refs: string[]; prompt: string }>();
+  const readChat = (ref: string) => {
+    setJump({ caseId: id, ref });
+    setTab("Chats");
+  };
+  const askAbout = (refs: string[], prompt: string) => {
+    hand({ caseId: id, refs, prompt });
+    setTab("Assistant");
+  };
   const [data, setData] = useState<Details | null>(null);
   const [log, setLog] = useState<Entry[]>([]);
   const [more, setMore] = useState(false);
@@ -211,6 +235,8 @@ export function CasesView({ user }: { user: User }) {
   const removed = data?.people.filter((p) => p.removed_at) ?? [];
   const go = useCallback((g: Group) => {
     setDrawer(false);
+    setJump(undefined);
+    hand(undefined);
     setId("");
     setData(null);
     setLog([]);
@@ -221,6 +247,8 @@ export function CasesView({ user }: { user: User }) {
   }, []);
   const open = (i: string) => {
     setDrawer(false);
+    setJump(undefined);
+    hand(undefined);
     setId(i);
     setData(null);
     setLog([]);
@@ -393,7 +421,9 @@ export function CasesView({ user }: { user: User }) {
                       " the " +
                       role +
                       " role?" +
-                      (role === "admin" ? " Admins can remove other members and move this case to Trash." : ""),
+                      (role === "admin"
+                        ? " Admins can remove other members and move this case to Trash."
+                        : ""),
                     values: { user_id: p.id, role },
                   });
                 }}
@@ -527,7 +557,7 @@ export function CasesView({ user }: { user: User }) {
           <ShieldCheck />
           <span className="desktop">{id && c ? caps(c.role) : "Private workspace"}</span>
         </header>
-        <main className="workspace">
+        <main className={"workspace" + (tab === "Chats" ? " reader-page" : "")}>
           {error && !popup && <div role="alert">{error}</div>}
           {!id ? (
             <>
@@ -707,8 +737,22 @@ export function CasesView({ user }: { user: User }) {
                   </button>
                 ))}
               </div>
+              <div hidden={tab !== "Chats"}>
+                <Chats
+                  key={id}
+                  id={id}
+                  user={user.id}
+                  revision={revision}
+                  active={tab === "Chats"}
+                  write={c.role !== "viewer" && c.status === "open"}
+                  jump={jump?.caseId === id ? jump : undefined}
+                  ask={askAbout}
+                  imports={() => setTab("Imports")}
+                />
+              </div>
               <div hidden={tab !== "Imports"}>
                 <Imports
+                  onRead={() => setTab("Chats")}
                   key={id}
                   id={id}
                   user={user.id}
@@ -718,14 +762,21 @@ export function CasesView({ user }: { user: User }) {
               </div>
               <div hidden={tab !== "Assistant"}>
                 <Assistant
+                  readChat={readChat}
+                  handoff={handoff?.caseId === id ? handoff : undefined}
                   key={id}
                   id={id}
                   write={c.role !== "viewer" && c.status === "open"}
                   active={tab === "Assistant"}
                 />
               </div>
-              {tab === "Assistant" ? null : tab === "Evidence" ? (
-                <Review key={id} id={id} write={c.role !== "viewer" && c.status === "open"} />
+              {tab === "Assistant" || tab === "Chats" ? null : tab === "Evidence" ? (
+                <Review
+                  readChat={readChat}
+                  key={id}
+                  id={id}
+                  write={c.role !== "viewer" && c.status === "open"}
+                />
               ) : tab === "Imports" ? null : tab === "Overview" ? (
                 <div className="columns">
                   <section className="box card">
@@ -734,9 +785,17 @@ export function CasesView({ user }: { user: User }) {
                       <Badge status={c.status} />
                     </div>
                     <p className="description">{c.description || "No description added."}</p>
-                    <button className="primary" style={{ marginBottom: 20 }} onClick={() => setTab("Imports")}>
+                    <button
+                      className="primary"
+                      style={{ marginBottom: 20 }}
+                      onClick={() => setTab("Imports")}
+                    >
                       <FolderInput />
                       {c.role === "viewer" || c.status !== "open" ? "View imports" : "Import evidence"}
+                    </button>
+                    <button style={{ marginLeft: 8, marginBottom: 20 }} onClick={() => setTab("Chats")}>
+                      <MessagesSquare />
+                      Read chats
                     </button>
                     <dl>
                       <dt>Case type</dt>

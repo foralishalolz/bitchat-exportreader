@@ -25,7 +25,19 @@ const tasks: Record<string, string> = {
   chat_summaries: "Summarize the selection",
   psychology: "Review observed behavior",
 };
-export function Assistant({ id, write, active }: { id: string; write: boolean; active: boolean }) {
+export function Assistant({
+  id,
+  write,
+  active,
+  readChat,
+  handoff,
+}: {
+  id: string;
+  write: boolean;
+  active: boolean;
+  readChat: (ref: string) => void;
+  handoff?: { refs: string[]; prompt: string };
+}) {
   const [feed, show] = useState<Obj>(),
     [question, type] = useState(""),
     [scope, select] = useState("recent"),
@@ -47,6 +59,25 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
     keyField = useRef<HTMLInputElement>(null);
   const [board, boardData] = useState<Obj[] | null>(null);
   const [notice, say] = useState("");
+  const [selected, pick] = useState<string[]>([]);
+  function useRecords(refs: string[], text: string, job?: Obj) {
+    pick(refs);
+    select("selected");
+    reply(job);
+    type(text);
+    choose("question");
+    search("");
+    page(0);
+    boardData(null);
+    open("");
+    configure(false);
+    fail("");
+    say("");
+    requestAnimationFrame(() => field.current?.focus());
+  }
+  useEffect(() => {
+    if (handoff) useRecords(handoff.refs, handoff.prompt);
+  }, [handoff]);
   const jobs: Obj[] = feed?.jobs || [];
   async function refresh(at = offset) {
     const epoch = ++latest.current;
@@ -62,7 +93,8 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
   }
   async function edge(op: string, p: Obj) {
     const { error } = await need().functions.invoke("case-assistant", { body: { op, cid: id, ...p } });
-    if (error) throw Error("Model connection unavailable. Check the deployed function, sign-in and settings.");
+    if (error)
+      throw Error("Model connection unavailable. Check the deployed function, sign-in and settings.");
   }
   useEffect(() => {
     if (active) void refresh();
@@ -132,6 +164,7 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
         ref: scope === "ref" ? query.trim() : undefined,
         q: scope === "search" ? query.trim() : "",
         parent: parent?.id,
+        refs: scope === "selected" ? selected : undefined,
       });
       type("");
       reply(undefined);
@@ -341,7 +374,18 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
                           </button>
                         ))}
                       </div>
-                      {j.result.followup && <p className="clarify">{j.result.followup}</p>}
+                      {j.result.followup && (
+                        <div className="stack">
+                          <p className="clarify">{j.result.followup}</p>
+                          {write && (
+                            <button
+                              onClick={() => useRecords(j.refs?.length ? j.refs : j.result.citations, "", j)}
+                            >
+                              Answer clarification
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {write && j.result.proposal && (
                         <button onClick={() => open(j.result.proposal.ref, j.result.proposal)}>
                           <ShieldCheck />
@@ -356,8 +400,7 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
                         {write && (
                           <button
                             onClick={() => {
-                              reply(j);
-                              field.current?.focus();
+                              useRecords(j.refs?.length ? j.refs : j.result.citations, "", j);
                             }}
                           >
                             <MessageSquareReply />
@@ -428,7 +471,7 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
                         {write && ["failed", "cancelled"].includes(j.status) && (
                           <button
                             onClick={() => {
-                              type(j.question);
+                              useRecords(j.refs, j.question);
                               choose(j.kind);
                               field.current?.focus();
                             }}
@@ -464,7 +507,7 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
           <div className="compose stack">
             {parent && (
               <div className="row between">
-                <small>Follow up · {parent.question.slice(0, 100)}</small>
+                <small>Follow up · {parent.result?.followup || parent.question.slice(0, 100)}</small>
                 <button className="icon" aria-label="Clear follow-up" onClick={() => reply(undefined)}>
                   <X />
                 </button>
@@ -486,6 +529,7 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
                   search("");
                 }}
               >
+                {!!selected.length && <option value="selected">{selected.length} selected records</option>}
                 <option value="recent">Latest 16 records</option>
                 <option value="pins">Latest 16 pins</option>
                 <option value="search">Top 16 by date</option>
@@ -511,6 +555,16 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
                 value={query}
                 onChange={(e) => search(e.target.value)}
               />
+            )}
+            {scope === "selected" && (
+              <div className="row wrap">
+                <small>Review selection</small>
+                {selected.map((ref) => (
+                  <button className="small" key={ref} onClick={() => open(ref)}>
+                    {ref}
+                  </button>
+                ))}
+              </div>
             )}
             <div className="compose-line">
               <textarea
@@ -556,6 +610,7 @@ export function Assistant({ id, write, active }: { id: string; write: boolean; a
           reference={record}
           open={open}
           proposal={proposal}
+          readChat={readChat}
         />
       )}
       {audit && (

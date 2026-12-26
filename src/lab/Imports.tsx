@@ -16,7 +16,9 @@ export function Imports({
   user,
   write,
   active,
+  onRead,
 }: {
+  onRead: () => void;
   id: string;
   user: string;
   write: boolean;
@@ -201,6 +203,14 @@ export function Imports({
           </div>
         ))}
       </div>
+      {!!stats?.chats && (
+        <div className="row between wrap">
+          <small>Open imported conversations in the chat reader.</small>
+          <button onClick={onRead}>
+            Read chats <ArrowRight />
+          </button>
+        </div>
+      )}
       {error && (
         <p className="fault" role="alert">
           {error}
@@ -241,7 +251,7 @@ export function Imports({
               >
                 <UploadCloud />
                 <strong>{match ? "Choose original file" : "Choose or drop a file"}</strong>
-                <span>Telegram · WhatsApp · FIR · Records</span>
+                <span>Telegram · WhatsApp · Instagram · FIR</span>
                 <small>ZIP / TXT / JSON / CSV / MD / LOG</small>
               </button>
             )}
@@ -293,7 +303,8 @@ export function Imports({
                           />
                         </label>
                         <small>
-                          Use a consistent label for one account. Embedded account IDs take priority.
+                          For Instagram, choose a JSON export or ZIP with message_1.json and use a consistent
+                          account label. Embedded Telegram account IDs take priority.
                         </small>
                         <label>
                           Chat name

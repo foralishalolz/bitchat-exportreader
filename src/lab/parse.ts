@@ -3,7 +3,8 @@ type Obj = Record<string, any>;
 export type Options = { version: 1; account: string; title: string; order: string; document: boolean };
 export const defaults: Options = { version: 1, account: "", title: "", order: "auto", document: false };
 export const maxSize = 50000000;
-export const limitMessage = "Over 50 MB. Split the export by chat or account and import each file separately.";
+export const limitMessage =
+  "Over 50 MB. Split the export by chat or account and import each file separately.";
 const utf = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const clean = (v: unknown) => String(v ?? "").trim();
 const base = (path: string) => path.split(/[\\/]/).pop() || "";
@@ -138,9 +139,9 @@ export async function parse(file: File, options: Options) {
     : { [file.name]: new Uint8Array(bytes) };
   const keys = Object.keys(files).sort();
   const names = new Set(keys.map((k) => k.toLowerCase()));
-  function add(tg: boolean, a: string, c: string, name: string, type: string, rows?: Obj[]) {
-    const platform = tg ? "telegram_export" : "whatsapp_export";
-    if (kind && kind !== platform) throw Error("Import Telegram and WhatsApp separately.");
+  function add(tg: boolean | "instagram", a: string, c: string, name: string, type: string, rows?: Obj[]) {
+    const platform = tg === "instagram" ? "instagram_export" : tg ? "telegram_export" : "whatsapp_export";
+    if (kind && kind !== platform) throw Error("Import each platform separately.");
     kind = platform;
     if (!a || a.includes(":") || a.length > 100)
       throw Error("Enter a stable account label without a colon. Use the same label for later exports.");
@@ -172,13 +173,16 @@ export async function parse(file: File, options: Options) {
         : String(m.text ?? m.action ?? "");
       if (body.includes("\0")) throw Error("Text contains a null character at index " + idx);
       const path = clean(m.file_name ?? m.filename ?? m.file ?? m.photo);
-      const filename = tg
-        ? path && !path.startsWith("(")
-          ? base(path)
-          : null
-        : /^\u200e?([^\n/\\]+\.\w{2,8}) \(file attached\)/i.exec(body)?.[1] ||
-          /<attached:\s*([^>\n]+)>/i.exec(body)?.[1] ||
-          null;
+      const filename =
+        tg === "instagram"
+          ? path || null
+          : tg
+            ? path && !path.startsWith("(")
+              ? base(path)
+              : null
+            : /^\u200e?([^\n/\\]+\.\w{2,8}) \(file attached\)/i.exec(body)?.[1] ||
+              /<attached:\s*([^>\n]+)>/i.exec(body)?.[1] ||
+              null;
       const media =
         m.media_type ||
         (m.photo
@@ -212,14 +216,57 @@ export async function parse(file: File, options: Options) {
         asc = asc && ts >= data[data.length - 1].ts;
         desc = desc && ts <= data[data.length - 1].ts;
       }
-      data.push({ a, c, idx, mid, ts, sender, display, body, filename, media, views: m.views ?? null });
+      data.push({
+        a,
+        c,
+        idx,
+        mid,
+        ts,
+        sender,
+        display,
+        body,
+        filename,
+        media,
+        views: m.views ?? null,
+        ...(tg === "instagram"
+          ? {
+              part: m.part,
+              part_index: m.part_index,
+              original_text: m.original_text,
+              original_name: m.original_name,
+            }
+          : {}),
+      });
     });
     if (!asc && !desc) for (let i = start; i < data.length; i++) data[i].certain = false;
   }
-  for (const path of keys) {
+  // Meta JSON exports often encode UTF-8 bytes as Latin-1 characters.
+  // Repair only complete valid sequences and keep the raw fields for provenance.
+  function decodeMeta(value: string) {
+    if (!/[\x80-\xff]/.test(value) || /[^\x00-\xff]/.test(value)) return value;
+    try {
+      return utf.decode(Uint8Array.from(value, (ch) => ch.charCodeAt(0)));
+    } catch {
+      return value;
+    }
+  }
+  const ig = new Map<string, { title: string; group: boolean; rows: Obj[]; parts: Set<number> }>();
+  const partPattern = /^message_(\d+)\.json$/i;
+  const multipart = keys.some((k) => partPattern.test(base(k)));
+  for (const path of keys.sort((x, y) => x.localeCompare(y, "en", { numeric: true }))) {
     const leaf = base(path).toLowerCase();
+    if (multipart && !partPattern.test(leaf)) {
+      if (/^(messages|dialogs|result)\.json$/.test(leaf)) throw Error("Import each platform separately.");
+      continue;
+    }
     if (leaf.endsWith(".txt") && names.has(path.toLowerCase().replace(/\.txt$/, ".json"))) continue;
-    if (keys.length > 1 && leaf.endsWith(".json") && !/^(messages|dialogs|result)\.json$/.test(leaf)) continue;
+    if (
+      keys.length > 1 &&
+      leaf.endsWith(".json") &&
+      !partPattern.test(leaf) &&
+      !/^(messages|dialogs|result)\.json$/.test(leaf)
+    )
+      continue;
     const text = read(files[path]).replace(/^\ufeff/, "");
     delete files[path];
     const folder = /(?:^|\/)(group|personal|channel)_(-?\d+)(?:_([^/]*))?\/messages\./i.exec(path);
@@ -239,6 +286,53 @@ export async function parse(file: File, options: Options) {
         root = JSON.parse(text);
       } catch {
         throw Error("Broken JSON. Choose a complete export.");
+      }
+      if (partPattern.test(leaf) || root?.messages?.[0]?.timestamp_ms !== undefined) {
+        if (!Array.isArray(root?.messages))
+          throw Error("Invalid Instagram JSON. Export Messages in JSON format.");
+        const thread = clean(root.thread_path || path.split("/").slice(-2, -1)[0] || options.title);
+        if (!thread) throw Error("Enter a stable chat name for this Instagram thread.");
+        const key = hash(thread.replace(/^.*?messages\//i, ""));
+        const chat = ig.get(key) || {
+          title: decodeMeta(clean(root.title)) || options.title || thread,
+          group: false,
+          rows: [],
+          parts: new Set<number>(),
+        };
+        const part = Number(partPattern.exec(leaf)?.[1] || 1);
+        if (chat.parts.has(part)) throw Error("Duplicate Instagram part. Import each account separately.");
+        chat.parts.add(part);
+        chat.group ||= root.participants?.length > 2;
+        root.messages.forEach((m: Obj, i: number) => {
+          if (!Number.isSafeInteger(m.timestamp_ms) || m.timestamp_ms < 0)
+            throw Error("Missing Instagram timestamp in " + leaf + " at index " + i);
+          const raw = String(m.content ?? "");
+          const from = String(m.sender_name ?? "");
+          const text = decodeMeta(raw),
+            name = decodeMeta(from);
+          const kind = ["photos", "videos", "audio_files", "files", "gifs"].find((k) => m[k]?.length);
+          const file = kind
+            ? m[kind]
+                .map((a: Obj) => base(clean(a.uri)))
+                .filter(Boolean)
+                .join(", ")
+            : "";
+          const link = clean(m.share?.link);
+          chat.rows.push({
+            date: new Date(m.timestamp_ms).toISOString(),
+            from: name,
+            text: [text, link && !text.includes(link) ? link : ""].filter(Boolean).join("\n"),
+            media_type:
+              kind || (m.sticker ? "sticker" : m.share ? "share" : m.call_duration != null ? "call" : null),
+            file_name: file || base(clean(m.sticker?.uri)),
+            part: path,
+            part_index: i,
+            original_name: name === from ? null : from,
+            original_text: text === raw && !link ? null : raw,
+          });
+        });
+        ig.set(key, chat);
+        continue;
       }
       a = clean(root?.personal_information?.user_id) || a;
       if (leaf === "dialogs.json") {
@@ -275,6 +369,8 @@ export async function parse(file: File, options: Options) {
       }
     }
   }
+  for (const [key, chat] of ig)
+    add("instagram", options.account.trim(), key, chat.title, chat.group ? "group" : "personal", chat.rows);
   if (!chats.size) throw Error("No chats found. For a report or FIR, choose Document.");
   return result();
 }

@@ -13,7 +13,15 @@ import {
 } from "lucide-react";
 import { rpc, date, sender, number, type RecordData as Obj } from "./api";
 
-function Windowed({ rows, render, height }: { rows: Obj[]; render: (row: Obj) => ReactNode; height: number }) {
+function Windowed({
+  rows,
+  render,
+  height,
+}: {
+  rows: Obj[];
+  render: (row: Obj) => ReactNode;
+  height: number;
+}) {
   const [y, set] = useState(0);
   const first = Math.max(0, Math.floor(y / height) - 3);
   return (
@@ -39,13 +47,19 @@ export function Inspector({
   open,
   onSave,
   proposal,
+  readChat,
+  compact,
+  question,
 }: {
   id: string;
   reference: string;
   write: boolean;
   open: (r: string) => void;
-  onSave?: () => void;
+  onSave?: (latest: Obj) => void;
   proposal?: Obj;
+  readChat?: (ref: string) => void;
+  compact?: boolean;
+  question?: string;
 }) {
   const [info, load] = useState<Obj>(),
     [form, set] = useState<Obj>({}),
@@ -72,7 +86,7 @@ export function Inspector({
               label: proposal.label || f.label,
               note: [f.note, proposal.note].filter(Boolean).join("\n").slice(0, 6000),
             }));
-          if (innerWidth < 910) panel.current?.scrollIntoView({ block: "start" });
+          if (!compact && innerWidth < 910) panel.current?.scrollIntoView({ block: "start" });
         }
       })
       .catch((e) => {
@@ -86,18 +100,17 @@ export function Inspector({
     lock(true);
     fail("");
     try {
-      display(
-        await rpc("review", id, "annotate", {
-          ref: reference,
-          previous: form.id,
-          verdict: form.verdict,
-          label: form.label,
-          note: form.note,
-          pinned: form.pinned,
-        }),
-      );
+      const result = await rpc("review", id, "annotate", {
+        ref: reference,
+        previous: form.id,
+        verdict: form.verdict,
+        label: form.label,
+        note: form.note,
+        pinned: form.pinned,
+      });
+      display(result);
       confirm(true);
-      onSave?.();
+      onSave?.(result.history[0]);
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -117,6 +130,11 @@ export function Inspector({
       {!item && !error && <p>Opening record...</p>}
       {item && (
         <>
+          {item.mid && readChat && (
+            <button onClick={() => readChat(item.ref)}>
+              Read in chat <ArrowRight />
+            </button>
+          )}
           <h2>{item.name}</h2>
           <div>
             <strong>{item.mid ? sender(item) : info.file}</strong>
@@ -133,7 +151,9 @@ export function Inspector({
               {item.media} · {item.filename || "Filename unavailable"}
             </small>
           )}
-          {!item.certain && <small>Source timestamps are inconsistent. Original indices are preserved.</small>}
+          {!item.certain && (
+            <small>Source timestamps are inconsistent. Original indices are preserved.</small>
+          )}
           <details>
             <summary>Provenance</summary>
             <code>
@@ -142,35 +162,81 @@ export function Inspector({
               {item.account}
               <br />
               SHA-256 {info.sha256}
+              {info.origin?.part && (
+                <>
+                  <br />
+                  {info.origin.part} · Part index {info.origin.part_index}
+                </>
+              )}
+              {info.origin?.original_name != null && (
+                <>
+                  <br />
+                  Original sender {info.origin.original_name}
+                </>
+              )}
+              {info.origin?.original_text != null && (
+                <>
+                  <br />
+                  Original text {info.origin.original_text}
+                </>
+              )}
             </code>
           </details>
-          <div className="context">
-            <span className="eyebrow">Surrounding records</span>
-            {info.context.map((m: Obj) => (
-              <button
-                key={m.ref}
-                disabled={m.ref === reference}
-                className={m.ref === reference ? "chosen" : ""}
-                onClick={() => open(m.ref)}
-              >
-                <code>
-                  {m.mid ? date(m.ts) : "Block " + m.idx} · {m.ref}
-                </code>
-                <span>
-                  {m.mid ? sender(m) + " · " : ""}
-                  {m.body || "Attachment"}
-                </span>
-              </button>
-            ))}
-          </div>
+          {!compact && (
+            <div className="context">
+              <span className="eyebrow">Surrounding records</span>
+              {info.context.map((m: Obj) => (
+                <button
+                  key={m.ref}
+                  disabled={m.ref === reference}
+                  className={m.ref === reference ? "chosen" : ""}
+                  onClick={() => open(m.ref)}
+                >
+                  <code>
+                    {m.mid ? date(m.ts) : "Block " + m.idx} · {m.ref}
+                  </code>
+                  <span>
+                    {m.mid ? sender(m) + " · " : ""}
+                    {m.body || "Attachment"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           <h2>Investigator review</h2>
+          {question && (
+            <div className="clarifier">
+              <strong>{question}</strong>
+              {write && (
+                <button
+                  onClick={() => {
+                    set({
+                      ...form,
+                      verdict: "needs context",
+                      note: [form.note, question].filter(Boolean).join("\n").slice(0, 6000),
+                    });
+                    confirm(false);
+                  }}
+                  disabled={
+                    busy || form.note?.includes(question) || form.note?.length + question.length >= 6000
+                  }
+                >
+                  Add question to review
+                </button>
+              )}
+            </div>
+          )}
           {proposal && !saved && (
             <p className="success">Model draft. Verify the label and note before saving.</p>
           )}
           <fieldset disabled={!write || busy} className="stack" onChange={() => confirm(false)}>
             <label>
               Verification
-              <select value={form.verdict} onChange={(e) => set({ ...form, verdict: e.target.value })}>
+              <select
+                aria-label="Verification"
+                value={form.verdict}
+                onChange={(e) => set({ ...form, verdict: e.target.value })}
+              >
                 {["unreviewed", "verified", "disputed", "needs context"].map((v) => (
                   <option key={v}>{v}</option>
                 ))}
@@ -268,11 +334,21 @@ function Links({ rows, open }: { rows: Obj[]; open: (ref: string) => void }) {
           ))}
         </div>
       </div>
-      <small>Up to 30 shared senders and 12 conversations per sender. Select an edge to open its source.</small>
+      <small>
+        Up to 30 shared senders and 12 conversations per sender. Select an edge to open its source.
+      </small>
     </div>
   );
 }
-export function Review({ id, write }: { id: string; write: boolean }) {
+export function Review({
+  id,
+  write,
+  readChat,
+}: {
+  id: string;
+  write: boolean;
+  readChat: (ref: string) => void;
+}) {
   const [mode, choose] = useState("find"),
     [folder, focus] = useState<Obj>(),
     [reference, open] = useState("");
@@ -566,6 +642,7 @@ export function Review({ id, write }: { id: string; write: boolean }) {
       {reference ? (
         <Inspector
           key={reference}
+          readChat={readChat}
           id={id}
           reference={reference}
           open={open}
