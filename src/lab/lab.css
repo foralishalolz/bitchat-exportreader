@@ -131,3 +131,164 @@
     border-bottom: 1px solid var(--line);
   }
 }
+.workbench {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(305px, 1fr);
+  align-items: start;
+}
+.lab fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.lab .grow {
+  min-width: 0;
+  flex: 1;
+}
+.lab button[aria-pressed="true"],
+.lab .chosen {
+  background: #283641;
+  border-color: #4a687c;
+  color: #cfeaff;
+  opacity: 1;
+}
+.lab .switch button {
+  font-size: 12px;
+  padding: 0 10px;
+}
+.lab .window,
+.lab .inspector {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.lab .inspector {
+  max-height: 85dvh;
+  position: sticky;
+  top: 12px;
+  scroll-margin-top: 60px;
+}
+.lab .original {
+  white-space: pre-wrap;
+  padding: 15px;
+  background: #141619;
+  border-radius: 5px;
+  line-height: 1.65;
+  max-height: 35vh;
+  overflow: auto;
+}
+.lab .hit,
+.context button {
+  width: 100%;
+  display: grid;
+  text-align: left;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  align-content: center;
+  gap: 5px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 11px 8px;
+  min-height: 82px;
+}
+.lab .hit:hover,
+.context button:hover {
+  background: #23252a;
+}
+.lab .hit > *,
+.context button > *,
+.edges button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lab .hit code,
+.context button code {
+  white-space: nowrap;
+}
+.lab .hit span {
+  color: #ccd1d7;
+}
+.lab .hit svg {
+  width: 13px;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.lab .back-folder {
+  white-space: normal;
+  text-align: left;
+  justify-content: start;
+}
+.hint {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+  min-height: 260px;
+}
+.hint p {
+  max-width: 270px;
+}
+.context > .eyebrow {
+  margin-bottom: 10px;
+}
+.context button {
+  min-height: 54px;
+}
+.edges {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) minmax(100px, 2fr);
+  align-items: center;
+  padding: 12px 0;
+  background: radial-gradient(#ffffff0f 0.8px, transparent 1px) 0 0/12px 12px;
+}
+.edges > strong {
+  position: relative;
+  background: #243746;
+  border: 1px solid #496677;
+  padding: 11px;
+  border-radius: 5px;
+  margin-right: 14px;
+}
+.edges > strong:after,
+.edges button:before {
+  content: "";
+  background: #607685;
+  position: absolute;
+  top: 50%;
+  height: 1px;
+  width: 15px;
+}
+.edges > strong:after {
+  left: 100%;
+}
+.edges button {
+  margin: 8px 0 8px 14px;
+  position: relative;
+  width: calc(100% - 14px);
+  justify-content: space-between;
+  padding: 6px;
+}
+.edges button:before {
+  right: 100%;
+}
+.edges > div {
+  border-left: 1px solid #607685;
+}
+@media (max-width: 910px) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab .inspector {
+    position: static;
+    max-height: none;
+  }
+  .lab .hint {
+    display: none;
+  }
+}

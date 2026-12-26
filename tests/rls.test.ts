@@ -139,7 +139,7 @@ async function lab(user: string, op: string, p: any = {}, name = "ingest") {
 it("rejects viewer and outsider imports and preserves repeated, edited and out-of-order messages", async () => {
   await call(admin, "status", { status: "open" });
   await call(admin, "role", { user_id: viewer, role: "viewer" });
-  const m = { id: 1, date: 1700000000, sender_id: 55, text: "test ledger" };
+  const m = { id: 1, date: 1700000000, sender_id: 55, text: "test uniqueledger" };
   const f = new File(
     [
       JSON.stringify({
@@ -248,3 +248,27 @@ it.runIf(process.env.SCALE === "1")(
   },
   600000,
 );
+it("finds original messages, jumps to chronology, appends reviews and undoes triage", async () => {
+  const r = (op: string, p: any = {}, u = admin) => lab(u, op, p, "review");
+  const hits = await r("find", { q: "uniqueledger", sort: "recent" });
+  expect((await r("find", { q: "FIR", partial: true })).count).toBe(2);
+  const hit = hits.rows.find((m: any) => m.name === "Two");
+  expect(hit.mid).toBe("1");
+  const item = await r("item", { ref: hit.ref });
+  expect(item.context.map((m: any) => m.idx)).toEqual([3, 0, 1]);
+  expect((await r("find", { q: "FIR" })).count).toBe(1);
+  const review = { ref: hit.ref, note: "Review", label: "payment", pinned: true, verdict: "disputed" };
+  await expect(r("annotate", review, viewer)).rejects.toThrow();
+  await expect(r("find", { q: "ledger" }, outsider)).rejects.toThrow();
+  await r("annotate", review);
+  await expect(r("annotate", review)).rejects.toThrow(/Another/);
+  expect((await r("find", { pins: true })).count).toBe(1);
+  const folder = item.item.folder;
+  await r("organize", { folder, status: "trash" });
+  expect((await r("find", { folder })).count).toBe(0);
+  await r("organize", { folder, status: "active", category: "Payments" });
+  expect((await r("find", { folder })).count).toBe(3);
+  expect((await r("item", { ref: hit.ref })).item.body).toBe("test uniqueledger");
+  expect((await r("folders")).rows.length).toBeGreaterThan(1);
+  await r("links");
+}, 30000);

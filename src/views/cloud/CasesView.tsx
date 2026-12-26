@@ -46,6 +46,7 @@ import {
   type Values,
 } from "../../cloud/cases";
 import { errorText, need } from "../../cloud/client";
+import { Review } from "../../lab/Review";
 import { Imports } from "../../lab/Imports";
 import { Brand } from "../../ui/Brand";
 
@@ -67,12 +68,18 @@ const code = (id: string) => "CF-" + id.slice(0, 8).toUpperCase();
 const caps = (s: string) => s[0].toUpperCase() + s.slice(1);
 const groups = ["All cases", "Open", "Closed", "Archived", "Trash"] as const;
 type Group = (typeof groups)[number];
-const tabs = ["Overview", "Imports", "Members", "Activity"] as const;
+const tabs = ["Overview", "Imports", "Evidence", "Members", "Activity"] as const;
 type Tab = (typeof tabs)[number];
 const icons = [LayoutGrid, FolderOpen, CircleCheck, Archive, Trash2];
-const subicons = [LayoutGrid, FolderInput, Users, History];
+const subicons = [LayoutGrid, FolderInput, Search, Users, History];
 const actions: Record<string, string> = {
-  imports: "Viewed sources",
+  folders: "Viewed sources",
+  find: "Searched evidence",
+  item: "Viewed source record",
+  links: "Viewed connections",
+  annotate: "Saved review",
+  organize: "Organized source",
+  imports: "Viewed imports",
   import_begin: "Checked import",
   import_chats: "Registered chats",
   import_batch: "Saved evidence batch",
@@ -691,7 +698,9 @@ export function CasesView({ user }: { user: User }) {
                   active={tab === "Imports"}
                 />
               </div>
-              {tab === "Imports" ? null : tab === "Overview" ? (
+              {tab === "Evidence" ? (
+                <Review key={id} id={id} write={c.role !== "viewer" && c.status === "open"} />
+              ) : tab === "Imports" ? null : tab === "Overview" ? (
                 <div className="columns">
                   <section className="box card">
                     <div className="row between">
