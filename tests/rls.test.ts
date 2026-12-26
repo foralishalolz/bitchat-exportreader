@@ -129,3 +129,122 @@ describe.sequential("Case access", () => {
     ).rejects.toThrow();
   });
 });
+
+import { parse, defaults, chunk } from "../src/lab/parse";
+import { zipSync, strToU8 } from "fflate";
+async function lab(user: string, op: string, p: any = {}, name = "ingest") {
+  return (await as(user, "select public.case_" + name + "($1,$2,$3) result", [id, op, JSON.stringify(p)]))[0]
+    .result;
+}
+it("rejects viewer and outsider imports and preserves repeated, edited and out-of-order messages", async () => {
+  await call(admin, "status", { status: "open" });
+  await call(admin, "role", { user_id: viewer, role: "viewer" });
+  const m = { id: 1, date: 1700000000, sender_id: 55, text: "test ledger" };
+  const f = new File(
+    [
+      JSON.stringify({
+        id: 6,
+        name: "Two",
+        messages: [m, { ...m, text: "edit" }, m, { ...m, id: 2, date: 1600000000, text: "first" }],
+      }),
+    ],
+    "result.json",
+  );
+  const data = await parse(f, { ...defaults, account: "alpha" });
+  expect(data.batch.map((r) => r.idx)).toEqual([0, 1, 2, 3]);
+  await expect(lab(viewer, "begin", data.meta)).rejects.toThrow();
+  await expect(lab(outsider, "list")).rejects.toThrow();
+  const job = (await lab(investigator, "begin", data.meta)).id;
+  const send = (offset: number, rows: any[]) => lab(admin, "batch", { job, offset, rows });
+  await lab(admin, "chats", { job, offset: 0, rows: data.chats });
+  await expect(send(2, data.batch.slice(2))).rejects.toThrow();
+  await send(0, data.batch.slice(0, 2));
+  expect((await send(0, data.batch.slice(0, 2))).done).toBe(2);
+  await lab(admin, "pause", { job });
+  expect((await send(2, data.batch.slice(2))).status).toBe("paused");
+  await expect(lab(admin, "resume", { job, sha256: "wrong" })).rejects.toThrow();
+  await lab(admin, "resume", { job, sha256: data.meta.sha256 });
+  expect(await send(2, data.batch.slice(2))).toMatchObject({ done: 4, added: 3, status: "done" });
+  expect((await lab(admin, "begin", data.meta)).status).toBe("done");
+  expect((await lab(viewer, "list")).messages).toBe(3);
+  expect(await as(outsider, "select case_id from public.messages")).toEqual([]);
+});
+it("accepts FIR document segments and preserves original line breaks", async () => {
+  const body = "FIR\r\n" + "a".repeat(6100);
+  const d = await parse(new File([body], "report.txt"), { ...defaults, document: true });
+  expect(d.batch.map((r) => r.body).join("")).toBe(body);
+  const job = (await lab(admin, "begin", d.meta)).id;
+  expect((await lab(admin, "batch", { job, offset: 0, rows: d.batch })).added).toBe(2);
+});
+it("preserves Android and iOS times, repeated lines and attachment metadata", async () => {
+  const line = "13/02/25, 01:03 - T: same\n";
+  const d = await parse(
+    new File([line + line + "13/02/25, 02:04 - T: a.jpg (file attached)\ncaption"], "test.txt"),
+    { ...defaults, account: "a" },
+  );
+  expect(d.batch[0].ts).toBe("2025-02-12T19:33:00.000Z");
+  expect(d.batch[0].mid).not.toBe(d.batch[1].mid);
+  expect(d.batch[2].filename).toBe("a.jpg");
+  const ios = await parse(new File(["[12/25/2024, 8:02:04 PM] Person: file"], "Log.txt"), {
+    ...defaults,
+    account: "b",
+  });
+  expect(ios.batch[0].ts).toBe("2024-12-25T14:32:04.000Z");
+  await expect(parse({ size: 50000001 } as File, defaults)).rejects.toThrow(/Split/);
+});
+it.runIf(process.env.SCALE === "1")(
+  "imports two generated archives and replays every row",
+  async () => {
+    const before = await lab(admin, "list");
+    for (const [chats, total] of [
+      [980, 143490],
+      [229, 19418],
+    ]) {
+      const files: Record<string, Uint8Array> = {};
+      for (let k = 0; k < chats; k++) {
+        const messages = Array.from(
+          { length: Math.floor(total / chats) + (k < total % chats ? 1 : 0) },
+          (_, i) => ({
+            id: i + 1,
+            date: 1700000000 - i * 900,
+            sender_id: 50 + (i % 11),
+            text: "Synthetic ledger entry " + i + " for shipment " + k + " on account " + chats,
+          }),
+        );
+        const folder = "account_" + chats + "/group_" + k + "_room/";
+        files[folder + "messages.json"] = strToU8(
+          JSON.stringify({ chat: { id: k, type: "group", name: "Room " + k }, messages }),
+        );
+        files[folder + "messages.txt"] = strToU8("[2024-01-01] 1: secondary copy");
+      }
+      const data = await parse(new File([zipSync(files, { level: 1 })], "synthetic.zip"), defaults);
+      for (const replay of [false, true]) {
+        const header = replay ? { ...data.meta, sha256: (chats === 980 ? "a" : "b").repeat(64) } : data.meta;
+        let j = await lab(admin, "begin", header);
+        while (j.status === "running") {
+          const reg = j.registered < j.chats,
+            offset = reg ? j.registered : j.done;
+          j = await lab(admin, reg ? "chats" : "batch", {
+            job: j.id,
+            offset,
+            rows: chunk(reg ? data.chats : data.batch, offset),
+          });
+        }
+        console.log({ chats, total, replay, added: j.added });
+        expect(j.added).toBe(replay ? 0 : total);
+        expect((await lab(admin, "begin", header)).status).toBe("done");
+      }
+    }
+    const after = await lab(admin, "list");
+    expect(after.messages - before.messages).toBe(162908);
+    expect(after.chats - before.chats).toBe(1209);
+    console.log(
+      (
+        await db.query(
+          "select pg_database_size(current_database()) as bytes,(select count(*) from public.embeddings) as vectors,(select count(*) from storage.objects) as media",
+        )
+      ).rows,
+    );
+  },
+  600000,
+);

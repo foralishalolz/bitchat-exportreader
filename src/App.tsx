@@ -1,3 +1,4 @@
+import { logout } from "./lab/recovery";
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { LoaderCircle } from "lucide-react";
@@ -16,7 +17,10 @@ export default function App() {
     if (!sb) return;
     const { data } = sb.auth.onAuthStateChange((action, next) => {
       if (action === "PASSWORD_RECOVERY") setReset(true);
-      if (action === "SIGNED_OUT") setReset(false);
+      if (action === "SIGNED_OUT") {
+        logout();
+        setReset(false);
+      }
       setSession(next);
     });
     return () => data.subscription.unsubscribe();

@@ -14,7 +14,18 @@ import {
 } from "lucide-react";
 import { Brand, Constellation } from "../../ui/Brand";
 import { connect, errorText, fixedProject, forget, need, project } from "../../cloud/client";
-import schema from "../../../supabase/migrations/20261226102009_casefile.sql?raw";
+const migrations = import.meta.glob<string>("../../../supabase/migrations/*.sql", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+const schema = [
+  "begin;",
+  ...Object.keys(migrations)
+    .sort()
+    .map((k) => migrations[k]),
+  "commit;",
+].join("\n");
 
 type Mode = "in" | "up" | "reset" | "recover" | "connect";
 const titles: Record<Mode, [string, string, string]> = {

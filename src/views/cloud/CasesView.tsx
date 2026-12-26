@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   LoaderCircle,
   LogOut,
+  FolderInput,
   Menu,
   Pencil,
   Plus,
@@ -45,6 +46,7 @@ import {
   type Values,
 } from "../../cloud/cases";
 import { errorText, need } from "../../cloud/client";
+import { Imports } from "../../lab/Imports";
 import { Brand } from "../../ui/Brand";
 
 const date = new Intl.DateTimeFormat("en-IN", {
@@ -65,11 +67,19 @@ const code = (id: string) => "CF-" + id.slice(0, 8).toUpperCase();
 const caps = (s: string) => s[0].toUpperCase() + s.slice(1);
 const groups = ["All cases", "Open", "Closed", "Archived", "Trash"] as const;
 type Group = (typeof groups)[number];
-const tabs = ["Overview", "Members", "Activity"] as const;
+const tabs = ["Overview", "Imports", "Members", "Activity"] as const;
 type Tab = (typeof tabs)[number];
 const icons = [LayoutGrid, FolderOpen, CircleCheck, Archive, Trash2];
-const subicons = [LayoutGrid, Users, History];
+const subicons = [LayoutGrid, FolderInput, Users, History];
 const actions: Record<string, string> = {
+  imports: "Viewed sources",
+  import_begin: "Checked import",
+  import_chats: "Registered chats",
+  import_batch: "Saved evidence batch",
+  import_pause: "Paused import",
+  import_resume: "Resumed import",
+  import_fail: "Import interrupted",
+  import_cancel: "Cancelled import",
   create: "Created case",
   edit: "Edited case details",
   delete: "Moved case to trash",
@@ -150,8 +160,13 @@ type Popup = { op: Change; title: string; info?: string; values?: Values; caseId
 export function CasesView({ user }: { user: User }) {
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [group, setGroup] = useState<Group>("All cases");
-  const [tab, setTab] = useState<Tab>("Overview");
-  const [id, setId] = useState("");
+  const navigationKey = "casefile.open." + user.id;
+  const [id, setId] = useState(() => sessionStorage.getItem(navigationKey) || "");
+  const [tab, setTab] = useState<Tab>(id ? "Imports" : "Overview");
+  useEffect(() => {
+    if (tab === "Imports" && id) sessionStorage.setItem(navigationKey, id);
+    else sessionStorage.removeItem(navigationKey);
+  }, [id, tab, navigationKey]);
   const [data, setData] = useState<Details | null>(null);
   const [log, setLog] = useState<Entry[]>([]);
   const [more, setMore] = useState(false);
@@ -667,7 +682,16 @@ export function CasesView({ user }: { user: User }) {
                   </button>
                 ))}
               </div>
-              {tab === "Overview" ? (
+              <div hidden={tab !== "Imports"}>
+                <Imports
+                  key={id}
+                  id={id}
+                  user={user.id}
+                  write={c.status === "open" && c.role !== "viewer"}
+                  active={tab === "Imports"}
+                />
+              </div>
+              {tab === "Imports" ? null : tab === "Overview" ? (
                 <div className="columns">
                   <section className="box card">
                     <div className="row between">
@@ -675,6 +699,10 @@ export function CasesView({ user }: { user: User }) {
                       <Badge status={c.status} />
                     </div>
                     <p className="description">{c.description || "No description added."}</p>
+                    <button className="primary" style={{ marginBottom: 20 }} onClick={() => setTab("Imports")}>
+                      <FolderInput />
+                      {c.role === "viewer" || c.status !== "open" ? "View imports" : "Import evidence"}
+                    </button>
                     <dl>
                       <dt>Case type</dt>
                       <dd>{typeInfo(c.case_type).label}</dd>
