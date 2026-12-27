@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/reader.mjs",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "predev": "node scripts/reader.mjs --dev"
   },
   "dependencies": {
     "@fontsource-variable/schibsted-grotesk": "6.0.0",
@@ -25,6 +26,7 @@
     "@vitejs/plugin-react": "5.1.1",
     "typescript": "5.9.3",
     "vite": "7.3.7",
-    "vitest": "4.1.12"
+    "vitest": "4.1.12",
+    "esbuild": "0.28.2"
   }
 }

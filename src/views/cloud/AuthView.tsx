@@ -9,6 +9,7 @@ import {
   LoaderCircle,
   LockKeyhole,
   Mail,
+  MessagesSquare as FileReaderIcon,
   ShieldCheck,
   Database,
 } from "lucide-react";
@@ -162,8 +163,8 @@ export function AuthView({
                   </label>
                   <div className="setuphint">
                     <p>
-                      For a new project, run the migration once in the SQL Editor. Enable email confirmation and
-                      set the Auth Site URL to <strong>{location.origin}</strong>.
+                      For a new project, run the migration once in the SQL Editor. Enable email confirmation
+                      and set the Auth Site URL to <strong>{location.origin}</strong>.
                     </p>
                     <div className="row">
                       <button
@@ -260,6 +261,11 @@ export function AuthView({
                 )}
               </button>
             </form>
+          )}
+          {(mode === "in" || setup) && (
+            <a className="reader-link" href="/reader/index.html">
+              <FileReaderIcon /> Read a chat export on this device <ArrowUpRight />
+            </a>
           )}
           {!setup && mode !== "recover" && (
             <div className="accountlink">

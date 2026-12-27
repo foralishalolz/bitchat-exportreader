@@ -254,6 +254,11 @@ it("finds original messages, jumps to chronology, appends reviews and undoes tri
   expect((await r("find", { q: "FIR", partial: true })).count).toBe(2);
   const hit = hits.rows.find((m: any) => m.name === "Two");
   expect(hit.mid).toBe("1");
+  await expect(lab(outsider, "message", { ref: hit.ref }, "copy")).rejects.toThrow();
+  expect((await lab(viewer, "message", { ref: hit.ref }, "copy")).text).toBe("test uniqueledger");
+  expect(
+    (await call(admin, "activity")).some((r: any) => r.action === "reader_copy" && r.actor === viewer),
+  ).toBe(true);
   const item = await r("item", { ref: hit.ref });
   expect(item.context.map((m: any) => m.idx)).toEqual([3, 0, 1]);
   expect((await r("find", { q: "FIR" })).count).toBe(1);

@@ -100,6 +100,7 @@ const actions: Record<string, string> = {
   desk_remove: "Removed case entry",
   desk_restore: "Restored entry",
   desk_removed: "Opened removed entries",
+  reader_copy: "Requested a copy of a message",
   reader_alias: "Updated sender label",
   reader_thread: "Read messages",
   reader_analysis: "Reviewed chat patterns",

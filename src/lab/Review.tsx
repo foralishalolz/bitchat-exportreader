@@ -41,6 +41,7 @@ function Windowed({
   );
 }
 export function Inspector({
+  readOnlyFile,
   onEdit,
   onRemove,
   id,
@@ -55,6 +56,7 @@ export function Inspector({
 }: {
   id: string;
   reference: string;
+  readOnlyFile?: boolean;
   onEdit?: (draft: Obj) => void;
   onRemove?: (ref: string) => void;
   write: boolean;
@@ -289,88 +291,92 @@ export function Inspector({
               ))}
             </div>
           )}
-          <h2>Investigator review</h2>
-          {question && (
-            <div className="clarifier">
-              <strong>{question}</strong>
-              {write && (
-                <button
-                  onClick={() => {
-                    set({
-                      ...form,
-                      verdict: "needs context",
-                      note: [form.note, question].filter(Boolean).join("\n").slice(0, 6000),
-                    });
-                    confirm(false);
-                  }}
-                  disabled={
-                    busy || form.note?.includes(question) || form.note?.length + question.length >= 6000
-                  }
-                >
-                  Add question to review
-                </button>
-              )}
-            </div>
-          )}
-          {proposal && !saved && (
-            <p className="success">Model draft. Verify the label and note before saving.</p>
-          )}
-          <fieldset disabled={!write || busy} className="stack" onChange={() => confirm(false)}>
-            <label>
-              Verification
-              <select
-                aria-label="Verification"
-                value={form.verdict}
-                onChange={(e) => set({ ...form, verdict: e.target.value })}
-              >
-                {["unreviewed", "verified", "disputed", "needs context"].map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Label
-              <input
-                maxLength={80}
-                value={form.label}
-                placeholder="Payment, meeting, alibi..."
-                onChange={(e) => set({ ...form, label: e.target.value })}
-              />
-            </label>
-            <label>
-              Correction or note
-              <textarea
-                rows={3}
-                maxLength={6000}
-                value={form.note}
-                onChange={(e) => set({ ...form, note: e.target.value })}
-              />
-            </label>
-            {write && (
-              <div className="row between wrap">
-                <button
-                  aria-pressed={form.pinned}
-                  onClick={() => {
-                    set({ ...form, pinned: !form.pinned });
-                    confirm(false);
-                  }}
-                >
-                  <Pin />
-                  {form.pinned ? "Pinned" : "Pin"}
-                </button>
-                <button className="primary" onClick={() => void save()}>
-                  {saved ? (
-                    <>
-                      <Check />
-                      Saved
-                    </>
-                  ) : (
-                    "Save review"
+          {!readOnlyFile && (
+            <>
+              <h2>Investigator review</h2>
+              {question && (
+                <div className="clarifier">
+                  <strong>{question}</strong>
+                  {write && (
+                    <button
+                      onClick={() => {
+                        set({
+                          ...form,
+                          verdict: "needs context",
+                          note: [form.note, question].filter(Boolean).join("\n").slice(0, 6000),
+                        });
+                        confirm(false);
+                      }}
+                      disabled={
+                        busy || form.note?.includes(question) || form.note?.length + question.length >= 6000
+                      }
+                    >
+                      Add question to review
+                    </button>
                   )}
-                </button>
-              </div>
-            )}
-          </fieldset>
+                </div>
+              )}
+              {proposal && !saved && (
+                <p className="success">Model draft. Verify the label and note before saving.</p>
+              )}
+              <fieldset disabled={!write || busy} className="stack" onChange={() => confirm(false)}>
+                <label>
+                  Verification
+                  <select
+                    aria-label="Verification"
+                    value={form.verdict}
+                    onChange={(e) => set({ ...form, verdict: e.target.value })}
+                  >
+                    {["unreviewed", "verified", "disputed", "needs context"].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Label
+                  <input
+                    maxLength={80}
+                    value={form.label}
+                    placeholder="Payment, meeting, alibi..."
+                    onChange={(e) => set({ ...form, label: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Correction or note
+                  <textarea
+                    rows={3}
+                    maxLength={6000}
+                    value={form.note}
+                    onChange={(e) => set({ ...form, note: e.target.value })}
+                  />
+                </label>
+                {write && (
+                  <div className="row between wrap">
+                    <button
+                      aria-pressed={form.pinned}
+                      onClick={() => {
+                        set({ ...form, pinned: !form.pinned });
+                        confirm(false);
+                      }}
+                    >
+                      <Pin />
+                      {form.pinned ? "Pinned" : "Pin"}
+                    </button>
+                    <button className="primary" onClick={() => void save()}>
+                      {saved ? (
+                        <>
+                          <Check />
+                          Saved
+                        </>
+                      ) : (
+                        "Save review"
+                      )}
+                    </button>
+                  </div>
+                )}
+              </fieldset>
+            </>
+          )}
           {info.history.length > 0 && (
             <details>
               <summary>Review history</summary>
