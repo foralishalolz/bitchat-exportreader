@@ -14,16 +14,12 @@ import {
 } from "lucide-react";
 import { need } from "../cloud/client";
 import { rpc, date, number, type RecordData as Obj } from "./api";
+import { Models, providerName } from "./Models";
 import { Inspector } from "./Review";
+import { missions, templates, type Mission } from "./prompts";
 const tasks: Record<string, string> = {
   question: "Ask a question",
-  brief: "Draft a case brief",
-  patterns: "Find recurring patterns",
-  missing_data: "Identify gaps",
-  entity_extraction: "Extract entities and links",
-  hypotheses: "Test a hypothesis",
-  chat_summaries: "Summarize the selection",
-  psychology: "Review observed behavior",
+  ...Object.fromEntries(templates.map((k) => [k, missions[k][0]])),
 };
 export function Assistant({
   id,
@@ -36,17 +32,16 @@ export function Assistant({
   write: boolean;
   active: boolean;
   readChat: (ref: string) => void;
-  handoff?: { refs: string[]; prompt: string };
+  handoff?: { refs: string[]; prompt: string; workspace?: Obj };
 }) {
   const [feed, show] = useState<Obj>(),
     [question, type] = useState(""),
-    [scope, select] = useState("recent"),
+    [scope, select] = useState("workspace"),
     [query, search] = useState("");
   const [task, choose] = useState("question"),
     [error, fail] = useState(""),
     [settings, configure] = useState(false);
-  const [model, switchTo] = useState("gpt-4.1-mini"),
-    [parent, reply] = useState<Obj>(),
+  const [parent, reply] = useState<Obj>(),
     [record, inspect] = useState(""),
     [proposal, suggest] = useState<Obj>();
   const [busy, lock] = useState(false),
@@ -55,17 +50,36 @@ export function Assistant({
     [offset, page] = useState(0);
   const latest = useRef(0),
     bottom = useRef<HTMLDivElement>(null),
-    field = useRef<HTMLTextAreaElement>(null),
-    keyField = useRef<HTMLInputElement>(null);
+    field = useRef<HTMLTextAreaElement>(null);
   const [board, boardData] = useState<Obj[] | null>(null);
   const [notice, say] = useState("");
   const [selected, pick] = useState<string[]>([]);
+  const [filter, apply] = useState<Obj>({});
+  const [packet, preview] = useState<Obj>();
+  const [reading, load] = useState(false);
+  const request = useRef(0);
+  async function readPacket(next: Obj) {
+    const call = ++request.current;
+    preview(undefined);
+    apply(next);
+    load(true);
+    fail("");
+    try {
+      const data = await rpc("desk", id, "packet", next);
+      if (call === request.current) preview(data);
+    } catch (e) {
+      if (call === request.current) fail((e as Error).message);
+    } finally {
+      if (call === request.current) load(false);
+    }
+  }
   function useRecords(refs: string[], text: string, job?: Obj) {
     pick(refs);
     select("selected");
+    if (refs.length) void readPacket({ refs });
     reply(job);
     type(text);
-    choose("question");
+    choose(templates.find((t) => missions[t][1] === text) || "question");
     search("");
     page(0);
     boardData(null);
@@ -76,7 +90,13 @@ export function Assistant({
     requestAnimationFrame(() => field.current?.focus());
   }
   useEffect(() => {
-    if (handoff) useRecords(handoff.refs, handoff.prompt);
+    if (handoff) {
+      useRecords(handoff.refs, handoff.prompt);
+      if (handoff.workspace) {
+        select("workspace");
+        void readPacket({ ...handoff.workspace, offset: 0 });
+      }
+    }
   }, [handoff]);
   const jobs: Obj[] = feed?.jobs || [];
   async function refresh(at = offset) {
@@ -150,6 +170,10 @@ export function Assistant({
   function send() {
     const text = question.trim() || (task !== "question" ? tasks[task] : "");
     if (!text || busy) return;
+    if (["workspace", "selected"].includes(scope) && !packet?.rows.length) {
+      fail("Preview matching evidence before sending.");
+      return;
+    }
     void act(async () => {
       if (!feed?.last4) {
         configure(true);
@@ -158,7 +182,16 @@ export function Assistant({
       if (["search", "ref"].includes(scope) && !query.trim())
         throw Error("Enter a search term or source reference.");
       const answer = await rpc("assist", id, "enqueue", {
-        task,
+        task: task === "scenarios" ? "hypotheses" : task,
+        workspace: scope === "workspace" ? filter : undefined,
+        preview: ["workspace", "selected"].includes(scope) ? packet?.rows : undefined,
+        coverage:
+          scope === "workspace"
+            ? Object.fromEntries(Object.entries(packet!).filter(([k]) => k !== "rows"))
+            : undefined,
+        provider: feed.provider,
+        model: feed.model,
+        endpoint: feed.endpoint,
         question: text,
         pins: scope === "pins",
         ref: scope === "ref" ? query.trim() : undefined,
@@ -197,8 +230,10 @@ export function Assistant({
             <div>
               <h2>Case assistant</h2>
               <small>
-                {feed?.last4 ? feed.model + " · ••••" + feed.last4 : "No model connected"} ·{" "}
-                {feed?.pending || 0} pending
+                {feed?.last4
+                  ? providerName(feed.provider) + " · " + feed.model + " · ••••" + feed.last4
+                  : "No model connected"}{" "}
+                · {feed?.pending || 0} pending
               </small>
             </div>
           </div>
@@ -222,64 +257,23 @@ export function Assistant({
           </div>
         </div>
         {settings && write && (
-          <form
-            className="model-settings stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void act(async () => {
-                const key = keyField.current!.value.trim();
-                keyField.current!.value = "";
-                await edge("key", { model, key });
+          <Models
+            feed={feed}
+            busy={busy}
+            id={id}
+            perform={async (op, p) => {
+              await act(async () => {
+                await edge(op, p);
                 configure(false);
                 await refresh();
-                say("Key saved in Vault.");
+                say(
+                  op === "key"
+                    ? "Model saved in Vault. Send a question to check its response."
+                    : "Provider disconnected.",
+                );
               });
             }}
-          >
-            <label>
-              OpenAI model
-              <select value={model} onChange={(e) => switchTo(e.target.value)}>
-                <option>gpt-4.1-mini</option>
-                <option>gpt-4.1-nano</option>
-              </select>
-            </label>
-            <label>
-              Personal API key
-              <input
-                type="password"
-                ref={keyField}
-                required
-                autoComplete="off"
-                minLength={20}
-                maxLength={500}
-                placeholder="sk-..."
-              />
-            </label>
-            <small>
-              Your model setting applies across your cases. Only selected evidence and your question go to
-              OpenAI.
-            </small>
-            <div className="row wrap">
-              <button className="primary" disabled={busy}>
-                Save model
-              </button>
-              {feed?.last4 && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    void act(async () => {
-                      await edge("disconnect", {});
-                      configure(false);
-                      await refresh();
-                    })
-                  }
-                >
-                  Disconnect and cancel pending work
-                </button>
-              )}
-            </div>
-          </form>
+          />
         )}
         {board ? (
           <div className="messages stack">
@@ -341,7 +335,7 @@ export function Assistant({
                         key={k}
                         onClick={() => {
                           choose(k);
-                          type(tasks[k]);
+                          type(missions[k as Mission][1]);
                           field.current?.focus();
                         }}
                       >
@@ -393,8 +387,11 @@ export function Assistant({
                         </button>
                       )}
                       <small>
-                        {j.model} · {number(j.tokens_in + j.tokens_out)} tokens · ~$
-                        {Number(j.cost_usd_est).toFixed(5)}
+                        {providerName(j.provider)} · {j.model} ·{" "}
+                        {j.tokens_in == null || j.tokens_out == null
+                          ? "Usage unavailable"
+                          : number(j.tokens_in + j.tokens_out) + " tokens"}{" "}
+                        · {j.cost_usd_est == null ? "Unpriced" : "~$" + Number(j.cost_usd_est).toFixed(5)}
                       </small>
                       <div className="row wrap">
                         {write && (
@@ -505,6 +502,11 @@ export function Assistant({
         {notice && <p className="success">{notice}</p>}
         {write && !board && (
           <div className="compose stack">
+            {feed?.provider && (
+              <small>
+                Send to {providerName(feed.provider)} · {feed.model}
+              </small>
+            )}
             {parent && (
               <div className="row between">
                 <small>Follow up · {parent.result?.followup || parent.question.slice(0, 100)}</small>
@@ -514,7 +516,16 @@ export function Assistant({
               </div>
             )}
             <div className="row wrap">
-              <select aria-label="Analysis task" value={task} onChange={(e) => choose(e.target.value)}>
+              <select
+                aria-label="Analysis task"
+                value={task}
+                onChange={(e) => {
+                  const k = e.target.value;
+                  choose(k);
+                  if (!question || templates.some((t) => missions[t][1] === question))
+                    type(k === "question" ? "" : missions[k as Mission][1]);
+                }}
+              >
                 {Object.entries(tasks).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -525,11 +536,20 @@ export function Assistant({
                 aria-label="Evidence scope"
                 value={scope}
                 onChange={(e) => {
-                  select(e.target.value);
+                  const value = e.target.value;
+                  select(value);
+                  if (value === "workspace" || value === "selected") {
+                    request.current++;
+                    apply({});
+                    preview(undefined);
+                    load(false);
+                    if (value === "selected") void readPacket({ refs: selected });
+                  }
                   search("");
                 }}
               >
                 {!!selected.length && <option value="selected">{selected.length} selected records</option>}
+                <option value="workspace">Workspace search</option>
                 <option value="recent">Latest 16 records</option>
                 <option value="pins">Latest 16 pins</option>
                 <option value="search">Top 16 by date</option>
@@ -546,6 +566,118 @@ export function Assistant({
                 <ChevronDown />
               </button>
             </div>
+            {task !== "question" && question !== missions[task as Mission]?.[1] && (
+              <button
+                onClick={() =>
+                  type((question.trim() + "\n" + missions[task as Mission][1]).trim().slice(0, 4000))
+                }
+              >
+                Append investigation prompt
+              </button>
+            )}
+            {scope === "workspace" && (
+              <>
+                <div className="row wrap">
+                  <input
+                    className="grow"
+                    aria-label="Workspace keywords"
+                    placeholder="All records or search terms"
+                    maxLength={240}
+                    value={filter.q || ""}
+                    disabled={reading}
+                    onChange={(e) => {
+                      preview(undefined);
+                      apply({ ...filter, q: e.target.value, offset: 0 });
+                    }}
+                  />
+                  <button disabled={reading} onClick={() => void readPacket(filter)}>
+                    {reading ? "Reading…" : packet ? "Refresh preview" : "Preview sources"}
+                  </button>
+                  {Object.entries(filter).some(([k, v]) => v && !(k === "sort" && v === "latest")) && (
+                    <button disabled={reading} onClick={() => void readPacket({ offset: 0 })}>
+                      All records
+                    </button>
+                  )}
+                </div>
+                {Object.entries(filter).filter(([k, v]) => v && k !== "q" && k !== "offset").length > 0 && (
+                  <small>
+                    {Object.entries(filter)
+                      .filter(([k, v]) => v && k !== "q" && k !== "offset")
+                      .map(([k, v]) => k + " · " + v)
+                      .join(" / ")}
+                  </small>
+                )}
+                {packet && (
+                  <>
+                    <div className="row wrap between">
+                      <small>
+                        {packet.rows.length
+                          ? number((filter.offset || 0) + 1) +
+                            " to " +
+                            number((filter.offset || 0) + packet.rows.length) +
+                            " of " +
+                            number(packet.count) +
+                            " matches · " +
+                            number(packet.sources) +
+                            " files"
+                          : "No matches. Widen your search."}
+                      </small>
+                      {packet.count > 32 && (
+                        <div className="row">
+                          <button
+                            disabled={!filter.offset}
+                            onClick={() =>
+                              void readPacket({ ...filter, offset: Math.max(0, filter.offset - 32) })
+                            }
+                          >
+                            Previous 32
+                          </button>
+                          <button
+                            disabled={(filter.offset || 0) + 32 >= packet.count}
+                            onClick={() => void readPacket({ ...filter, offset: (filter.offset || 0) + 32 })}
+                          >
+                            Next 32
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {!!packet.rows.length && (
+                      <details>
+                        <summary>Review excerpts and totals sent to the model</summary>
+                        <div className="packet-list">
+                          <small>
+                            Coverage counts cover all matches. Only this page supplies record text. Totals
+                            include the 12 largest matching files and up to 36 recorded months. Source files,
+                            varied chats and pinned records get priority.
+                          </small>
+                          <pre>{JSON.stringify({ ...packet, rows: undefined }, null, 2)}</pre>
+                          {packet.rows.map((r: Obj) => (
+                            <div key={r.ref}>
+                              <button onClick={() => open(r.ref)}>
+                                <strong>
+                                  {r.ref} · {r.source}
+                                </strong>
+                                <small>
+                                  {date(r.time_utc)} · {r.kind} · {r.status}
+                                </small>
+                                <span>
+                                  {r.text}
+                                  {r.truncated ? "…" : ""}
+                                </span>
+                              </button>
+                              <details>
+                                <summary>Exact record fields</summary>
+                                <pre>{JSON.stringify(r, null, 2)}</pre>
+                              </details>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                  </>
+                )}
+              </>
+            )}
             {["ref", "search"].includes(scope) && (
               <input
                 placeholder={
@@ -557,14 +689,27 @@ export function Assistant({
               />
             )}
             {scope === "selected" && (
-              <div className="row wrap">
-                <small>Review selection</small>
-                {selected.map((ref) => (
-                  <button className="small" key={ref} onClick={() => open(ref)}>
-                    {ref}
+              <>
+                <div className="row wrap">
+                  <small>{reading ? "Checking records…" : "Review selection"}</small>
+                  <button disabled={reading} onClick={() => void readPacket({ refs: selected })}>
+                    Refresh selection
                   </button>
-                ))}
-              </div>
+                  {selected.map((ref) => (
+                    <button className="small" key={ref} onClick={() => open(ref)}>
+                      {ref}
+                    </button>
+                  ))}
+                </div>
+                {packet && (
+                  <details>
+                    <summary>Exact excerpts for this selection</summary>
+                    <div className="packet-list">
+                      <pre>{JSON.stringify(packet.rows, null, 2)}</pre>
+                    </div>
+                  </details>
+                )}
+              </>
             )}
             <div className="compose-line">
               <textarea
@@ -589,14 +734,18 @@ export function Assistant({
               <button
                 className="primary icon"
                 aria-label="Send question"
-                disabled={busy || (!question.trim() && task === "question")}
+                disabled={
+                  busy ||
+                  (!question.trim() && task === "question") ||
+                  (["workspace", "selected"].includes(scope) && !packet?.rows.length)
+                }
                 onClick={send}
               >
                 <ArrowUp />
               </button>
             </div>
             <small>
-              Sending queues the selected records, up to 1,600 characters each, with their reviews and any
+              Sending queues these excerpts, up to 1,600 characters each, with their reviews, scope and any
               chosen follow-up. Keep this case open for queued work.
             </small>
           </div>

@@ -41,6 +41,8 @@ function Windowed({
   );
 }
 export function Inspector({
+  onEdit,
+  onRemove,
   id,
   reference,
   write,
@@ -53,6 +55,8 @@ export function Inspector({
 }: {
   id: string;
   reference: string;
+  onEdit?: (draft: Obj) => void;
+  onRemove?: (ref: string) => void;
   write: boolean;
   open: (r: string) => void;
   onSave?: (latest: Obj) => void;
@@ -76,10 +80,17 @@ export function Inspector({
     load(undefined);
     fail("");
     confirm(false);
-    rpc("review", id, "item", { ref: reference })
+    const original = /^[MD]/.test(reference);
+    rpc(
+      original ? "review" : "desk",
+      id,
+      original ? "item" : reference.startsWith("R") ? "entry" : "detail",
+      { ref: reference },
+    )
       .then((r) => {
         if (current) {
-          display(r);
+          if (!original) load(r);
+          else display(r);
           if (proposal?.ref === reference)
             set((f) => ({
               ...f,
@@ -118,6 +129,76 @@ export function Inspector({
     }
   }
   const item = info?.item;
+  if (!/^[MD]/.test(reference)) {
+    const r = item || info,
+      latest = info?.history?.[0]?.ref === reference;
+    return (
+      <div ref={panel} className="box card stack inspector">
+        <div className="row between">
+          <span className="eyebrow">Record / {reference}</span>
+          <button onClick={() => open("")} aria-label="Close record">
+            <ArrowLeft />
+          </button>
+        </div>
+        {error ? (
+          <p className="fault">{error}</p>
+        ) : r ? (
+          <>
+            <h2>{r.title || r.source}</h2>
+            <small>
+              {r.kind} · {r.state || r.status} · {date(r.ts || r.created_at || r.time_utc)}
+              {r.removed ? " · Removed" : ""}
+            </small>
+            {r.subject && (
+              <strong>
+                {r.subject}
+                {r.object ? " → " + r.object : ""}
+              </strong>
+            )}
+            <div dir="auto" className="original">
+              {r.body || r.text || "No notes yet"}
+              {r.truncated ? "…" : ""}
+            </div>
+            {r.actor && (
+              <small>
+                Recorded {date(r.created_at)} · {r.actor}
+              </small>
+            )}
+            <div className="row wrap">
+              {r.refs?.map((ref: string) => (
+                <button key={ref} onClick={() => open(ref)}>
+                  {ref}
+                </button>
+              ))}
+            </div>
+            {write && latest && !r.removed && (
+              <div className="row wrap">
+                {onEdit && <button onClick={() => onEdit(r)}>Edit entry</button>}
+                {onRemove && <button onClick={() => onRemove(r.ref)}>Remove entry</button>}
+              </div>
+            )}
+            {info?.history && (
+              <details>
+                <summary>Revision history · {info.history.length}</summary>
+                {info.history.map((v: Obj) => (
+                  <article key={v.ref}>
+                    <button disabled={reference === v.ref} onClick={() => open(v.ref)}>
+                      {v.ref} · {v.removed ? "Removed" : v.state}
+                    </button>
+                    <small>
+                      {date(v.created_at)} · {v.title}
+                    </small>
+                  </article>
+                ))}
+              </details>
+            )}
+          </>
+        ) : (
+          <p>Opening record…</p>
+        )}
+      </div>
+    );
+  }
   return (
     <div ref={panel} className="box card stack inspector">
       <div className="row between">
@@ -136,6 +217,11 @@ export function Inspector({
             </button>
           )}
           <h2>{item.name}</h2>
+          {write && onEdit && (
+            <button onClick={() => onEdit({ kind: "observation", refs: [reference] })}>
+              Add to register
+            </button>
+          )}
           <div>
             <strong>{item.mid ? sender(item) : info.file}</strong>
             <p>{date(item.ts)}</p>

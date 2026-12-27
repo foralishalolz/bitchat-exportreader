@@ -23,11 +23,17 @@ begin
   if mixed#>>'{rows,0,mid}' is distinct from '7' or mixed#>>'{rows,1,mid}' is distinct from '8' or metrics->>'total' is distinct from '2'
     then raise exception 'Timeline or metrics failed';end if;
   perform public.case_assist(cid,'feed');
+  perform public.case_desk(cid,'save',jsonb_build_object('kind','question','title','Which source?', 'refs',jsonb_build_array(res#>>'{rows,0,ref}')));
+  if public.case_desk(cid,'packet')->>'count' is distinct from '3' then raise exception 'Unified retrieval failed';end if;
   if job->>'added'<>'2' or res->>'count'<>'1' or expected#>>'{context,0,mid}'<>'7' or expected#>>'{item,mid}'<>'8'
     then raise exception 'Source test failed';end if;
   perform set_config('request.jwt.claim.sub',b::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',b,'role','authenticated')::text,true);
   select count(*) into visible from public.messages where case_id=cid;
+  if exists(select 1 from public.case_entries where case_id=cid) then raise exception 'Entry visibility failed';end if;
+  begin perform public.case_desk(cid,'packet');exception when insufficient_privilege then denied:=true;end;
+  if not denied then raise exception 'Case scope permission failed';end if;
+  denied:=false;
   begin perform public.case_review(cid,'find','{}');exception when insufficient_privilege then denied:=true;end;
   if not denied then raise exception 'Evidence permission failed';end if;
   denied:=false;

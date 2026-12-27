@@ -438,3 +438,28 @@
     padding: 0 6px;
   }
 }
+.model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
+  gap: 12px;
+}
+.model-settings label {
+  min-width: 0;
+}
+.model-settings button {
+  white-space: normal;
+}
+.model-settings small svg {
+  vertical-align: middle;
+  color: #9edac4;
+}
+.model-settings summary {
+  padding: 8px 0;
+}
+.lab .chatbar {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lab .chatbar .row {
+  min-width: 0;
+}

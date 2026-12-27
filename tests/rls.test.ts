@@ -338,6 +338,7 @@ it("authorizes only the edge role, checkpoints a single unit, validates citation
   );
   const explicit = await ask("enqueue", { question: "Review", refs: [ref], parent: queued.id });
   expect((await backend("claim", { id: explicit.id })).input.evidence.map((e: any) => e.ref)).toEqual([ref]);
+  await backend("finish", { ...result, id: explicit.id });
   await backend("disconnect");
   expect((await ask("feed")).last4).toBeNull();
 });
@@ -403,6 +404,9 @@ it("reads multipart Instagram JSON, preserves versions, scopes review and scroll
   await read("alias", alias, investigator);
   await expect(read("alias", { ...alias, alias: "Race" }, admin)).rejects.toThrow(/changed/);
   expect((await read("thread", { position: "around", folders, ref })).rows[18].alias).toBe(alias.alias);
+  expect((await lab(viewer, "list", { q: alias.alias }, "desk")).rows[0].investigator_alias).toBe(
+    alias.alias,
+  );
   const original = await lab(admin, "item", { ref }, "review");
   expect(original.origin.part).toContain("message_");
   expect(original.item.display).not.toBe(alias.alias);
@@ -465,3 +469,151 @@ it("decodes Instagram names and attachment metadata without losing raw strings",
   });
   await expect(parse(f, defaults)).rejects.toThrow(/account/);
 });
+
+it("isolates provider keys, keeps queued work on its original provider, separates caches and revokes pending work", async () => {
+  const ask = (op: string, p: any = {}) => lab(admin, op, p, "assist");
+  const dispatch = async (op: string, p: any = {}) => {
+    await db.exec("set role service_role");
+    try {
+      return (await db.query<any>("select public.case_dispatch($1,$2,$3,$4) result", [admin, id, op, p]))
+        .rows[0].result;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const a = {
+    model: "same",
+    key: "stand-in-key-for-one",
+    provider: "gemini",
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+  };
+  const b = {
+    model: "same",
+    key: "stand-in-key-for-two",
+    provider: "kimi",
+    endpoint: "https://api.moonshot.ai/v1/chat/completions",
+  };
+  const q = { question: "Find the context", q: "uniqueledger" };
+  await dispatch("key", a);
+  const j = await ask("enqueue", { ...q, provider: a.provider });
+  await dispatch("key", b);
+  await expect(ask("enqueue", { ...q, provider: a.provider })).rejects.toThrow(/changed/);
+  const claim = await dispatch("claim", { id: j.id });
+  expect(claim.input.provider).toBe(a.provider);
+  expect(claim.key).toBe(a.key);
+  await dispatch("finish", {
+    id: j.id,
+    output: { answer: "Result", citations: [claim.input.evidence[0].ref] },
+    tokens_in: 34,
+    tokens_out: 21,
+    payload: { model: "same" },
+  });
+  const k = await ask("enqueue", { ...q, provider: b.provider });
+  expect(k.status).toBe("queued");
+  const history = await ask("feed");
+  expect(history.connections).toHaveLength(2);
+  expect(JSON.stringify(history)).not.toContain("stand-in-key");
+  expect((await lab(investigator, "feed", {}, "assist")).connections).toHaveLength(0);
+  expect(history.jobs.find((x: any) => x.id === j.id).cost_usd_est).toBeNull();
+  await dispatch("key", { model: a.model, provider: a.provider, endpoint: a.endpoint });
+  expect((await ask("enqueue", { ...q, provider: a.provider })).repeat).toBe(true);
+  await dispatch("disconnect", { provider: b.provider });
+  expect((await ask("feed")).jobs.find((x: any) => x.id === k.id).status).toBe("cancelled");
+  expect((await ask("feed")).provider).toBe(a.provider);
+  await dispatch("disconnect", { provider: a.provider });
+});
+
+it("shares the register, retrieval, source inventory, questions and links while keeping versions and case isolation", async () => {
+  const desk = (op: string, p: any = {}, u = admin) => lab(u, op, p, "desk");
+  const summary = await desk("summary");
+  expect(summary.messages).toBeGreaterThan(100);
+  expect((await desk("inventory")).rows[0].sha256).toHaveLength(64);
+  const boards = await desk("list", { kind: "board" });
+  expect(boards.count).toBe(2);
+  expect((await desk("detail", { ref: boards.rows[0].ref })).text).toBe("Review needed");
+  const list = await desk("list", { q: "uniqueledger" });
+  expect(list.rows[0].kind).toBe("telegram");
+  const ref = list.rows[0].ref;
+  const record = { title: "What other source can confirm it?", kind: "question", refs: [ref] };
+  await expect(desk("save", record, viewer)).rejects.toThrow();
+  await expect(desk("save", { ...record, refs: ["M999999999"] })).rejects.toThrow();
+  const saved = await desk("save", record, investigator);
+  expect((await desk("list", { state: "pending", kind: "question" })).count).toBe(1);
+  const saved_filter = { kind: "messages", sort: "oldest", q: "ledger", partial: false };
+  const view = await desk("save", { kind: "watch", title: "Ledger timeline", saved_filter });
+  const hidden = await desk("remove", view);
+  await desk("restore", hidden);
+  expect((await desk("list", { kind: "watch" }, viewer)).rows[0].saved_filter).toEqual(saved_filter);
+  await expect(desk("save", { kind: "watch", title: "bad", saved_filter: { refs: [ref] } })).rejects.toThrow(
+    /filters/,
+  );
+  const event = await desk("save", { kind: "event", title: "Crossed midnight", ts: "2026-12-21T18:31:00Z" });
+  expect((await desk("list", { kind: "event", from: "2026-12-22", to: "2026-12-22" })).rows[0].ref).toBe(
+    event.ref,
+  );
+  expect((await desk("list", { kind: "event", from: "2026-12-21", to: "2026-12-21" })).count).toBe(0);
+  expect((await as(outsider, "select case_id from public.case_entries")).length).toBe(0);
+  const answered = await desk("save", {
+    ...record,
+    ref: saved.ref,
+    body: "Filed in register",
+    state: "answered",
+  });
+  expect((await desk("entry", saved, viewer)).item.body).toBe("");
+  expect((await desk("entry", answered)).history).toHaveLength(2);
+  await expect(desk("save", { ...record, ref: saved.ref })).rejects.toThrow(/changed/);
+  expect((await desk("list", { kind: "question", q: "register" })).rows[0].ref).toBe(answered.ref);
+  const removed = await desk("remove", answered);
+  expect((await desk("list", { kind: "question" })).count).toBe(0);
+  expect((await desk("removed")).rows[0].ref).toEqual(removed.ref);
+  const restored = await desk("restore", removed);
+  const link = await desk("save", {
+    kind: "link",
+    subject: "A",
+    object: "B",
+    title: "Test link",
+    refs: [ref],
+  });
+  expect((await desk("graph")).rows[0].ref).toBe(link.ref);
+  expect((await desk("packet", { refs: [ref, link.ref, restored.ref] })).rows).toHaveLength(3);
+  for (const op of ["list", "summary", "graph", "scan", "entry", "packet", "save"])
+    await expect(desk(op, restored, outsider)).rejects.toThrow();
+  const apply = async (op: string, p: any) => {
+    await db.exec("set role service_role");
+    try {
+      return (await db.query<any>("select public.case_dispatch($1,$2,$3,$4) as r", [admin, id, op, p]))
+        .rows[0].r;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  await apply("key", { key: "simulation-placeholder", model: "gpt-4.1-mini" });
+  const packet = await desk("packet", {});
+  const question = { question: "Draft a brief", workspace: {}, coverage: { ...packet, rows: undefined } };
+  const second = await desk("packet", { offset: 32 });
+  expect(second.rows.some((r: any) => packet.rows.some((a: any) => a.ref === r.ref))).toBe(false);
+  expect(Object.values(packet.breakdown).reduce((a: number, b: any) => a + b, 0)).toEqual(packet.count);
+  expect(packet.rows.length).toBe(32);
+  await expect(
+    lab(
+      admin,
+      "enqueue",
+      { ...question, preview: packet.rows, coverage: { ...question.coverage, count: 1 } },
+      "assist",
+    ),
+  ).rejects.toThrow(/changed/);
+  await expect(lab(admin, "enqueue", { ...question, preview: [] }, "assist")).rejects.toThrow(/changed/);
+  const job = await lab(admin, "enqueue", { ...question, preview: packet.rows }, "assist");
+  const claim = await apply("claim", job);
+  expect(claim.input.coverage.count).toBe(packet.count);
+  expect(claim.input.coverage.largest_files.length).toBeGreaterThan(0);
+  expect(Object.keys(claim.input.coverage.recent_months_ist).length).toBeGreaterThan(0);
+  expect(claim.input.evidence).toEqual(packet.rows);
+  expect(claim.input.evidence.some((r: any) => r.kind === "question")).toBe(true);
+  await apply("fail", { ...job, code: "format" });
+  await desk("save", { ...record, ref: restored.ref, title: "Updated question", state: "review" });
+  await expect(lab(admin, "enqueue", { ...question, preview: packet.rows }, "assist")).rejects.toThrow(
+    /changed/,
+  );
+  await apply("disconnect", {});
+}, 90000);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { User } from "@supabase/supabase-js";
 import {
   MessagesSquare,
+  Layers3,
   Archive,
   ArchiveRestore,
   ArrowLeft,
@@ -48,6 +49,7 @@ import {
   type Values,
 } from "../../cloud/cases";
 import { errorText, need } from "../../cloud/client";
+import { Workspace } from "../../lab/Workspace";
 import { Chats } from "../../lab/Chats";
 import { Assistant } from "../../lab/Assistant";
 import { Review } from "../../lab/Review";
@@ -72,11 +74,32 @@ const code = (id: string) => "CF-" + id.slice(0, 8).toUpperCase();
 const caps = (s: string) => s[0].toUpperCase() + s.slice(1);
 const groups = ["All cases", "Open", "Closed", "Archived", "Trash"] as const;
 type Group = (typeof groups)[number];
-const tabs = ["Overview", "Chats", "Imports", "Evidence", "Assistant", "Members", "Activity"] as const;
+const tabs = [
+  "Overview",
+  "Workspace",
+  "Chats",
+  "Imports",
+  "Evidence",
+  "Assistant",
+  "Members",
+  "Activity",
+] as const;
 type Tab = (typeof tabs)[number];
 const icons = [LayoutGrid, FolderOpen, CircleCheck, Archive, Trash2];
-const subicons = [LayoutGrid, MessagesSquare, FolderInput, Search, Sparkles, Users, History];
+const subicons = [LayoutGrid, Layers3, MessagesSquare, FolderInput, Search, Sparkles, Users, History];
 const actions: Record<string, string> = {
+  desk_list: "Viewed unified records",
+  desk_scan: "Scanned identifiers",
+  desk_graph: "Reviewed connections",
+  desk_summary: "Checked activity",
+  desk_entry: "Inspected revision",
+  desk_detail: "Opened workspace citation",
+  desk_packet: "Previewed AI evidence",
+  desk_inventory: "Viewed file inventory",
+  desk_save: "Saved case entry",
+  desk_remove: "Removed case entry",
+  desk_restore: "Restored entry",
+  desk_removed: "Opened removed entries",
   reader_alias: "Updated sender label",
   reader_thread: "Read messages",
   reader_analysis: "Reviewed chat patterns",
@@ -198,22 +221,34 @@ export function CasesView({ user }: { user: User }) {
         ? "Assistant"
         : sessionStorage.getItem(navigationKey)?.endsWith("/Chats")
           ? "Chats"
-          : "Imports"
+          : sessionStorage.getItem(navigationKey)?.endsWith("/Workspace")
+            ? "Workspace"
+            : "Imports"
       : "Overview",
   );
   useEffect(() => {
-    if ((tab === "Imports" || tab === "Assistant" || tab === "Chats") && id)
+    if ((tab === "Workspace" || tab === "Imports" || tab === "Assistant" || tab === "Chats") && id)
       sessionStorage.setItem(navigationKey, id + "/" + tab);
     else sessionStorage.removeItem(navigationKey);
   }, [id, tab, navigationKey]);
+  useEffect(() => {
+    const selected = document.querySelector<HTMLElement>(".tabs button.active");
+    if (selected && selected.parentElement)
+      selected.parentElement.scrollLeft = selected.offsetLeft - selected.parentElement.offsetLeft - 15;
+  }, [tab, id]);
   const [jump, setJump] = useState<{ caseId: string; ref: string }>();
-  const [handoff, hand] = useState<{ caseId: string; refs: string[]; prompt: string }>();
+  const [handoff, hand] = useState<{
+    caseId: string;
+    refs: string[];
+    prompt: string;
+    workspace?: Record<string, unknown>;
+  }>();
   const readChat = (ref: string) => {
     setJump({ caseId: id, ref });
     setTab("Chats");
   };
-  const askAbout = (refs: string[], prompt: string) => {
-    hand({ caseId: id, refs, prompt });
+  const askAbout = (refs: string[], prompt: string, workspace?: Record<string, unknown>) => {
+    hand({ caseId: id, refs, prompt, workspace });
     setTab("Assistant");
   };
   const [data, setData] = useState<Details | null>(null);
@@ -737,6 +772,17 @@ export function CasesView({ user }: { user: User }) {
                   </button>
                 ))}
               </div>
+              <div hidden={tab !== "Workspace"}>
+                <Workspace
+                  key={id}
+                  id={id}
+                  active={tab === "Workspace"}
+                  write={c.role !== "viewer" && c.status === "open"}
+                  ask={askAbout}
+                  readChat={readChat}
+                  imports={() => setTab("Imports")}
+                />
+              </div>
               <div hidden={tab !== "Chats"}>
                 <Chats
                   key={id}
@@ -770,7 +816,7 @@ export function CasesView({ user }: { user: User }) {
                   active={tab === "Assistant"}
                 />
               </div>
-              {tab === "Assistant" || tab === "Chats" ? null : tab === "Evidence" ? (
+              {tab === "Workspace" || tab === "Assistant" || tab === "Chats" ? null : tab === "Evidence" ? (
                 <Review
                   readChat={readChat}
                   key={id}
@@ -796,6 +842,10 @@ export function CasesView({ user }: { user: User }) {
                     <button style={{ marginLeft: 8, marginBottom: 20 }} onClick={() => setTab("Chats")}>
                       <MessagesSquare />
                       Read chats
+                    </button>
+                    <button style={{ marginLeft: 8, marginBottom: 20 }} onClick={() => setTab("Workspace")}>
+                      <Layers3 />
+                      Open workspace
                     </button>
                     <dl>
                       <dt>Case type</dt>
